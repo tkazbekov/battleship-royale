@@ -1,1 +1,28 @@
-console.log('@battleship/server placeholder');
+import { createServer } from 'node:http';
+import { Server } from 'socket.io';
+import { registerAuthMiddleware, handleConnection } from './connection.js';
+import { registerHandlers } from './handlers.js';
+import { cleanupAbandonedMatches } from './match-manager.js';
+
+const PORT = Number(process.env.PORT) || 3001;
+
+const httpServer = createServer();
+const io = new Server(httpServer, {
+  cors: {
+    origin: process.env.CLIENT_ORIGIN || 'http://localhost:5173',
+    methods: ['GET', 'POST'],
+  },
+});
+
+registerAuthMiddleware(io);
+
+io.on('connection', (socket) => {
+  handleConnection(socket);
+  registerHandlers(io, socket);
+});
+
+setInterval(cleanupAbandonedMatches, 60_000);
+
+httpServer.listen(PORT, () => {
+  console.log(`Game server listening on port ${PORT}`);
+});

@@ -93,7 +93,7 @@ export function processShot(
   }
 
   const alreadyFired = state.shots.some(
-    (s) => s.playerId === playerId && s.x === x && s.y === y,
+    (s: { playerId: string; x: number; y: number }) => s.playerId === playerId && s.x === x && s.y === y,
   );
   if (alreadyFired) {
     return { ok: false, error: { code: 'ALREADY_FIRED', message: 'You already fired at this cell' } };

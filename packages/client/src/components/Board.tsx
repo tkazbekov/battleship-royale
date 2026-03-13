@@ -68,12 +68,14 @@ export function Board({
 
     if (mode === 'combat') {
       for (const rs of sunkShips) {
+        if (rs.ownerId === myPlayerId) continue;
         for (const cell of rs.ship.cells) {
           statuses.set(buildKey(cell.x, cell.y), 'ship-sunk');
         }
       }
 
       for (const shot of shots) {
+        if (shot.playerId !== myPlayerId) continue;
         const key = buildKey(shot.x, shot.y);
         const anyHit = shot.results.some((r) => r.hit);
         if (anyHit) {
@@ -85,17 +87,15 @@ export function Board({
     }
 
     if (mode === 'fleet') {
-      const myShotKeys = new Set(
-        shots.filter((s) => s.playerId !== myPlayerId).map((s) => buildKey(s.x, s.y)),
-      );
       for (const shot of shots) {
         if (shot.playerId === myPlayerId) continue;
+        const hitOnMe = shot.results.some(
+          (r) => r.targetPlayerId === myPlayerId && r.hit,
+        );
+        if (hitOnMe) continue;
         const key = buildKey(shot.x, shot.y);
-        if (!statuses.has(key) && myShotKeys.has(key)) {
-          const anyHitOnMe = shot.results.some(
-            (r) => r.targetPlayerId === myPlayerId && r.hit,
-          );
-          if (!anyHitOnMe) continue;
+        if (!statuses.has(key)) {
+          statuses.set(key, 'miss');
         }
       }
     }

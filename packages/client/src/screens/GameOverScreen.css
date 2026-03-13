@@ -1,0 +1,105 @@
+.gameover {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+}
+
+.gameover__card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 0;
+  max-width: 560px;
+  width: 100%;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.gameover__banner {
+  padding: 32px 40px;
+  text-align: center;
+}
+
+.gameover__banner--win {
+  background: linear-gradient(135deg, rgba(236, 201, 75, 0.15), rgba(72, 187, 120, 0.1));
+  border-bottom: 1px solid rgba(236, 201, 75, 0.3);
+}
+
+.gameover__banner--win h1 {
+  color: var(--gold);
+}
+
+.gameover__banner--lose {
+  background: linear-gradient(135deg, rgba(232, 69, 69, 0.1), rgba(99, 179, 237, 0.05));
+  border-bottom: 1px solid rgba(232, 69, 69, 0.2);
+}
+
+.gameover__banner--lose h1 {
+  color: var(--danger);
+}
+
+.gameover__winner-name {
+  color: var(--text-dim);
+  font-size: 0.9rem;
+  margin-top: 4px;
+}
+
+.gameover__rankings {
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.gameover__table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+}
+
+.gameover__table th {
+  text-align: left;
+  padding: 6px 8px;
+  color: var(--text-dim);
+  font-weight: 500;
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  border-bottom: 1px solid var(--border);
+}
+
+.gameover__table td {
+  padding: 8px;
+  border-bottom: 1px solid var(--border);
+  font-variant-numeric: tabular-nums;
+}
+
+.gameover__rank {
+  font-weight: 700;
+  color: var(--text-dim);
+}
+
+.gameover__row--me {
+  background: rgba(99, 179, 237, 0.08);
+}
+
+.gameover__row--me .gameover__name {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.gameover__row--eliminated {
+  opacity: 0.6;
+}
+
+.gameover__you {
+  font-size: 0.75rem;
+  color: var(--text-dim);
+  font-weight: 400;
+}
+
+.gameover__card > button {
+  margin: 0 24px 24px;
+}

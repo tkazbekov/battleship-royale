@@ -1,0 +1,27 @@
+.timer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.timer__label {
+  font-size: 0.8rem;
+  color: var(--text-dim);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.timer__value {
+  font-family: var(--font-mono);
+  font-size: 1.1rem;
+  font-weight: 600;
+  color: var(--text-bright);
+  min-width: 3ch;
+  text-align: right;
+}
+
+.timer--urgent .timer__value {
+  color: var(--hit-red);
+  animation: pulse 0.8s infinite;
+}

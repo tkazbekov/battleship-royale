@@ -1,0 +1,49 @@
+import './Cell.css';
+
+export type CellStatus =
+  | 'empty'
+  | 'ship'
+  | 'ship-hit'
+  | 'ship-sunk'
+  | 'hit'
+  | 'miss'
+  | 'ghost-valid'
+  | 'ghost-invalid'
+  | 'target';
+
+interface CellProps {
+  x: number;
+  y: number;
+  status: CellStatus;
+  isNew?: boolean;
+  onClick?: (x: number, y: number) => void;
+  onMouseEnter?: (x: number, y: number) => void;
+  onContextMenu?: (x: number, y: number) => void;
+}
+
+export function Cell({
+  x,
+  y,
+  status,
+  isNew,
+  onClick,
+  onMouseEnter,
+  onContextMenu,
+}: CellProps) {
+  return (
+    <div
+      className={`cell cell--${status} ${isNew ? 'cell--new' : ''}`}
+      onClick={() => onClick?.(x, y)}
+      onMouseEnter={() => onMouseEnter?.(x, y)}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        onContextMenu?.(x, y);
+      }}
+      data-x={x}
+      data-y={y}
+    >
+      {status === 'hit' && <span className="cell__marker">X</span>}
+      {status === 'miss' && <span className="cell__marker cell__marker--miss" />}
+    </div>
+  );
+}

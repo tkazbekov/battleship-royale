@@ -1,0 +1,35 @@
+.board-wrapper {
+  display: inline-block;
+}
+
+.board {
+  display: grid;
+  gap: var(--board-gap);
+  background: var(--navy-800);
+  border: 2px solid var(--border-light);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  padding: 0;
+}
+
+.board__corner {
+  width: 28px;
+  height: 28px;
+}
+
+.board__header {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text-dim);
+  user-select: none;
+  width: var(--cell-size);
+  height: 28px;
+}
+
+.board__header:nth-child(n + 2):nth-child(-n + 11) {
+  height: 28px;
+}

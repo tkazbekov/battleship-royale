@@ -1,0 +1,182 @@
+import { useMemo } from 'react';
+import { Cell, type CellStatus } from './Cell';
+import type { Ship, Shot, RevealedShip, Cell as CellType } from '@battleship/shared';
+import './Board.css';
+
+export type BoardMode = 'placement' | 'combat' | 'fleet';
+
+interface GhostShip {
+  cells: CellType[];
+  valid: boolean;
+}
+
+interface BoardProps {
+  size: number;
+  mode: BoardMode;
+  myShips?: Ship[];
+  shots?: Shot[];
+  sunkShips?: RevealedShip[];
+  myPlayerId?: string | null;
+  ghost?: GhostShip | null;
+  isMyTurn?: boolean;
+  lastShot?: { x: number; y: number } | null;
+  onCellClick?: (x: number, y: number) => void;
+  onCellHover?: (x: number, y: number) => void;
+  onCellRightClick?: (x: number, y: number) => void;
+  onMouseLeave?: () => void;
+}
+
+function buildKey(x: number, y: number): string {
+  return `${x},${y}`;
+}
+
+const COL_LETTERS = 'ABCDEFGHIJKLMNO';
+
+export function Board({
+  size,
+  mode,
+  myShips = [],
+  shots = [],
+  sunkShips = [],
+  myPlayerId,
+  ghost,
+  isMyTurn,
+  lastShot,
+  onCellClick,
+  onCellHover,
+  onCellRightClick,
+  onMouseLeave,
+}: BoardProps) {
+  const cellStatuses = useMemo(() => {
+    const statuses = new Map<string, CellStatus>();
+
+    if (mode === 'fleet' || mode === 'placement') {
+      for (const ship of myShips) {
+        for (const cell of ship.cells) {
+          const key = buildKey(cell.x, cell.y);
+          const isHit = ship.hits.some((h) => h.x === cell.x && h.y === cell.y);
+          if (ship.sunk) {
+            statuses.set(key, 'ship-sunk');
+          } else if (isHit) {
+            statuses.set(key, 'ship-hit');
+          } else {
+            statuses.set(key, 'ship');
+          }
+        }
+      }
+    }
+
+    if (mode === 'combat') {
+      for (const rs of sunkShips) {
+        for (const cell of rs.ship.cells) {
+          statuses.set(buildKey(cell.x, cell.y), 'ship-sunk');
+        }
+      }
+
+      for (const shot of shots) {
+        const key = buildKey(shot.x, shot.y);
+        const anyHit = shot.results.some((r) => r.hit);
+        if (anyHit) {
+          statuses.set(key, 'hit');
+        } else {
+          statuses.set(key, 'miss');
+        }
+      }
+    }
+
+    if (mode === 'fleet') {
+      const myShotKeys = new Set(
+        shots.filter((s) => s.playerId !== myPlayerId).map((s) => buildKey(s.x, s.y)),
+      );
+      for (const shot of shots) {
+        if (shot.playerId === myPlayerId) continue;
+        const key = buildKey(shot.x, shot.y);
+        if (!statuses.has(key) && myShotKeys.has(key)) {
+          const anyHitOnMe = shot.results.some(
+            (r) => r.targetPlayerId === myPlayerId && r.hit,
+          );
+          if (!anyHitOnMe) continue;
+        }
+      }
+    }
+
+    if (ghost) {
+      for (const cell of ghost.cells) {
+        const key = buildKey(cell.x, cell.y);
+        if (!statuses.has(key)) {
+          statuses.set(key, ghost.valid ? 'ghost-valid' : 'ghost-invalid');
+        }
+      }
+    }
+
+    return statuses;
+  }, [mode, myShips, shots, sunkShips, myPlayerId, ghost]);
+
+  const lastShotKey = lastShot ? buildKey(lastShot.x, lastShot.y) : null;
+
+  const alreadyFired = useMemo(() => {
+    if (mode !== 'combat') return new Set<string>();
+    return new Set(
+      shots.filter((s) => s.playerId === myPlayerId).map((s) => buildKey(s.x, s.y)),
+    );
+  }, [mode, shots, myPlayerId]);
+
+  return (
+    <div className="board-wrapper" onMouseLeave={onMouseLeave}>
+      <div
+        className="board"
+        style={{
+          gridTemplateColumns: `auto repeat(${size}, var(--cell-size))`,
+          gridTemplateRows: `auto repeat(${size}, var(--cell-size))`,
+        }}
+      >
+        {/* Corner */}
+        <div className="board__corner" />
+
+        {/* Column headers (numbers) */}
+        {Array.from({ length: size }, (_, i) => (
+          <div key={`col-${i}`} className="board__header">
+            {i + 1}
+          </div>
+        ))}
+
+        {/* Rows */}
+        {Array.from({ length: size }, (_, row) => {
+          const y = row + 1;
+          return [
+            <div key={`row-${row}`} className="board__header">
+              {COL_LETTERS[row]}
+            </div>,
+            ...Array.from({ length: size }, (_, col) => {
+              const x = col + 1;
+              const key = buildKey(x, y);
+              let status = cellStatuses.get(key) ?? 'empty';
+
+              if (
+                mode === 'combat' &&
+                status === 'empty' &&
+                isMyTurn &&
+                !alreadyFired.has(key)
+              ) {
+                status = 'target';
+              }
+
+              return (
+                <Cell
+                  key={key}
+                  x={x}
+                  y={y}
+                  status={status}
+                  isNew={key === lastShotKey}
+                  onClick={onCellClick}
+                  onMouseEnter={onCellHover}
+                  onContextMenu={onCellRightClick}
+                />
+              );
+            }),
+          ];
+        })}
+      </div>
+    </div>
+  );
+}

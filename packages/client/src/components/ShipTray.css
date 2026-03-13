@@ -1,0 +1,80 @@
+.ship-tray {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 200px;
+}
+
+.ship-tray__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ship-tray__list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ship-tray__ship {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text);
+  cursor: pointer;
+  transition: all var(--transition-fast);
+}
+
+.ship-tray__ship:hover {
+  border-color: var(--border-light);
+  background: var(--surface-elevated);
+}
+
+.ship-tray__ship--selected {
+  border-color: var(--ship-teal);
+  background: var(--ship-teal-dim);
+}
+
+.ship-tray__ship--placed {
+  opacity: 0.5;
+  border-color: var(--success);
+}
+
+.ship-tray__ship--placed:hover {
+  opacity: 0.8;
+}
+
+.ship-tray__ship-name {
+  font-size: 0.85rem;
+  font-weight: 500;
+}
+
+.ship-tray__ship-preview {
+  display: flex;
+  gap: 2px;
+}
+
+.ship-tray__ship-cell {
+  width: 14px;
+  height: 14px;
+  border-radius: 2px;
+  background: var(--ship-teal-dim);
+  border: 1px solid var(--ship-teal);
+}
+
+.ship-tray__ship--placed .ship-tray__ship-cell {
+  background: rgba(72, 187, 120, 0.2);
+  border-color: var(--success);
+}
+
+.ship-tray__count {
+  font-size: 0.8rem;
+  color: var(--text-dim);
+  text-align: center;
+}

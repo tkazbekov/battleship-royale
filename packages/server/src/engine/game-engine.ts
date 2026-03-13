@@ -11,6 +11,7 @@ import {
   type Result,
   SHIP_DEFINITIONS,
   BOARD_SIZE,
+  ErrorCode,
 } from '@battleship/shared';
 
 function cellsFromPlacement(p: ShipPlacement, size: number): Cell[] {
@@ -35,7 +36,7 @@ export function validatePlacement(
   if (placements.length !== SHIP_DEFINITIONS.length) {
     return {
       ok: false,
-      error: { code: 'INVALID_PLACEMENT', message: `Expected ${SHIP_DEFINITIONS.length} ships, got ${placements.length}` },
+      error: { code: ErrorCode.INVALID_PLACEMENT, message: `Expected ${SHIP_DEFINITIONS.length} ships, got ${placements.length}` },
     };
   }
 
@@ -47,7 +48,7 @@ export function validatePlacement(
     if (!placement) {
       return {
         ok: false,
-        error: { code: 'INVALID_PLACEMENT', message: `Missing ship: ${def.type}` },
+        error: { code: ErrorCode.INVALID_PLACEMENT, message: `Missing ship: ${def.type}` },
       };
     }
 
@@ -57,7 +58,7 @@ export function validatePlacement(
       if (cell.x < 1 || cell.x > boardSize || cell.y < 1 || cell.y > boardSize) {
         return {
           ok: false,
-          error: { code: 'INVALID_PLACEMENT', message: `${def.type} is out of bounds` },
+          error: { code: ErrorCode.INVALID_PLACEMENT, message: `${def.type} is out of bounds` },
         };
       }
 
@@ -65,7 +66,7 @@ export function validatePlacement(
       if (occupied.has(key)) {
         return {
           ok: false,
-          error: { code: 'INVALID_PLACEMENT', message: `${def.type} overlaps another ship` },
+          error: { code: ErrorCode.INVALID_PLACEMENT, message: `${def.type} overlaps another ship` },
         };
       }
       occupied.add(key);
@@ -85,18 +86,18 @@ export function processShot(
 ): Result<ShotOutcome> {
   const activeId = state.turnOrder[state.activeTurnIndex];
   if (activeId !== playerId) {
-    return { ok: false, error: { code: 'NOT_YOUR_TURN', message: "It's not your turn" } };
+    return { ok: false, error: { code: ErrorCode.NOT_YOUR_TURN, message: "It's not your turn" } };
   }
 
   if (x < 1 || x > state.boardSize || y < 1 || y > state.boardSize) {
-    return { ok: false, error: { code: 'OUT_OF_BOUNDS', message: 'Coordinates are outside the board' } };
+    return { ok: false, error: { code: ErrorCode.OUT_OF_BOUNDS, message: 'Coordinates are outside the board' } };
   }
 
   const alreadyFired = state.shots.some(
     (s: { playerId: string; x: number; y: number }) => s.playerId === playerId && s.x === x && s.y === y,
   );
   if (alreadyFired) {
-    return { ok: false, error: { code: 'ALREADY_FIRED', message: 'You already fired at this cell' } };
+    return { ok: false, error: { code: ErrorCode.ALREADY_FIRED, message: 'You already fired at this cell' } };
   }
 
   const results: HitResult[] = [];

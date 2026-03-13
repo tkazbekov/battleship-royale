@@ -8,6 +8,7 @@ import type {
   RevealedShip,
   PlayerResult,
   HitResult,
+  GameError,
 } from '@battleship/shared';
 
 export type ViewMode = 'combat' | 'fleet';
@@ -399,7 +400,7 @@ export function applyFullState(view: {
   });
 }
 
-export function applyError(data: { code: string; message: string }) {
+export function applyError(data: GameError) {
   useGameStore.setState({ error: data.message });
 }
 

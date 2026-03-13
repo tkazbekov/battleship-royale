@@ -1,11 +1,12 @@
 import { v4 as uuidv4 } from 'uuid';
-import type { MatchState, MatchSettings, PlayerState } from '@battleship/shared';
+import type { MatchState, MatchSettings, PlayerState, Result } from '@battleship/shared';
 import {
   BOARD_SIZE,
   MAX_PLAYERS,
   PLACEMENT_TIME_LIMIT,
   TURN_TIME_LIMIT,
   RECONNECT_TIMEOUT,
+  ErrorCode,
 } from '@battleship/shared';
 import { getMatch, setMatch, deleteMatch, getAllMatches } from './state-manager.js';
 
@@ -76,12 +77,12 @@ export function joinRoom(
   matchId: string,
   playerId: string,
   displayName: string,
-): { ok: true; match: MatchState } | { ok: false; code: string; message: string } {
+): Result<MatchState> {
   const match = getMatch(matchId);
-  if (!match) return { ok: false, code: 'ROOM_NOT_FOUND', message: 'Room does not exist' };
-  if (match.phase !== 'waiting') return { ok: false, code: 'MATCH_IN_PROGRESS', message: 'Match has already started' };
-  if (match.players.size >= match.settings.maxPlayers) return { ok: false, code: 'ROOM_FULL', message: 'Room is full' };
-  if (match.players.has(playerId)) return { ok: true, match };
+  if (!match) return { ok: false, error: { code: ErrorCode.ROOM_NOT_FOUND, message: 'Room does not exist' } };
+  if (match.phase !== 'waiting') return { ok: false, error: { code: ErrorCode.MATCH_IN_PROGRESS, message: 'Match has already started' } };
+  if (match.players.size >= match.settings.maxPlayers) return { ok: false, error: { code: ErrorCode.ROOM_FULL, message: 'Room is full' } };
+  if (match.players.has(playerId)) return { ok: true, data: match };
 
   const player: PlayerState = {
     id: playerId,
@@ -95,20 +96,20 @@ export function joinRoom(
   };
 
   match.players.set(playerId, player);
-  return { ok: true, match };
+  return { ok: true, data: match };
 }
 
 export function startGame(
   matchId: string,
   requesterId: string,
-): { ok: true; match: MatchState } | { ok: false; code: string; message: string } {
+): Result<MatchState> {
   const match = getMatch(matchId);
-  if (!match) return { ok: false, code: 'MATCH_NOT_FOUND', message: 'Match does not exist' };
-  if (match.phase !== 'waiting') return { ok: false, code: 'MATCH_IN_PROGRESS', message: 'Match has already started' };
+  if (!match) return { ok: false, error: { code: ErrorCode.MATCH_NOT_FOUND, message: 'Match does not exist' } };
+  if (match.phase !== 'waiting') return { ok: false, error: { code: ErrorCode.MATCH_IN_PROGRESS, message: 'Match has already started' } };
 
   const playerIds = [...match.players.keys()];
-  if (playerIds[0] !== requesterId) return { ok: false, code: 'NOT_HOST', message: 'Only the host can start the game' };
-  if (match.players.size < 2) return { ok: false, code: 'NOT_ENOUGH_PLAYERS', message: 'Need at least 2 players' };
+  if (playerIds[0] !== requesterId) return { ok: false, error: { code: ErrorCode.NOT_HOST, message: 'Only the host can start the game' } };
+  if (match.players.size < 2) return { ok: false, error: { code: ErrorCode.NOT_ENOUGH_PLAYERS, message: 'Need at least 2 players' } };
 
   match.phase = 'placing';
   match.startedAt = Date.now();
@@ -116,7 +117,7 @@ export function startGame(
   const shuffled = [...match.players.keys()].sort(() => Math.random() - 0.5);
   match.turnOrder = shuffled;
 
-  return { ok: true, match };
+  return { ok: true, data: match };
 }
 
 export function removePlayer(matchId: string, playerId: string): void {

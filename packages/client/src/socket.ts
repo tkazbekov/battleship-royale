@@ -1,5 +1,5 @@
 import { io, type Socket } from 'socket.io-client';
-import type { ShipPlacement } from '@battleship/shared';
+import type { ShipPlacement, GameError } from '@battleship/shared';
 import {
   useGameStore,
   applyRoomCreated,
@@ -151,7 +151,7 @@ export function connectSocket(displayName: string) {
 
   // --- Error ---
 
-  socket.on('error', (data) => {
+  socket.on('error', (data: GameError) => {
     applyError(data);
   });
 }

@@ -1,6 +1,6 @@
 import { type Server, type Socket } from 'socket.io';
 import type { ShipPlacement } from '@battleship/shared';
-import { SHIP_DEFINITIONS } from '@battleship/shared';
+import { SHIP_DEFINITIONS, ErrorCode } from '@battleship/shared';
 import { type Session, getSession, getSessionByPlayerId } from './connection.js';
 import {
   createRoom,
@@ -20,7 +20,7 @@ import {
 const turnTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const placementTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
-function emitError(socket: Socket, code: string, message: string): void {
+function emitError(socket: Socket, code: ErrorCode, message: string): void {
   socket.emit('error', { code, message });
 }
 
@@ -259,7 +259,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
   socket.on('create_room', (_, callback) => {
     clearStaleMatch(session, socket);
     if (session.matchId) {
-      emitError(socket, 'ALREADY_IN_MATCH', 'You are already in a match');
+      emitError(socket, ErrorCode.ALREADY_IN_MATCH, 'You are already in a match');
       return;
     }
 
@@ -275,19 +275,19 @@ export function registerHandlers(io: Server, socket: Socket): void {
   socket.on('join_room', (data: { inviteCode: string }, callback) => {
     clearStaleMatch(session, socket);
     if (session.matchId) {
-      emitError(socket, 'ALREADY_IN_MATCH', 'You are already in a match');
+      emitError(socket, ErrorCode.ALREADY_IN_MATCH, 'You are already in a match');
       return;
     }
 
     const match = findMatchByInviteCode(data.inviteCode);
     if (!match) {
-      emitError(socket, 'ROOM_NOT_FOUND', 'Room does not exist');
+      emitError(socket, ErrorCode.ROOM_NOT_FOUND, 'Room does not exist');
       return;
     }
 
     const result = joinRoom(match.id, session.id, session.displayName);
     if (!result.ok) {
-      emitError(socket, result.code, result.message);
+      emitError(socket, result.error.code, result.error.message);
       return;
     }
 
@@ -321,17 +321,17 @@ export function registerHandlers(io: Server, socket: Socket): void {
 
   socket.on('start_game', () => {
     if (!session.matchId) {
-      emitError(socket, 'NOT_IN_MATCH', 'You are not in a match');
+      emitError(socket, ErrorCode.NOT_IN_MATCH, 'You are not in a match');
       return;
     }
 
     const result = startGame(session.matchId, session.id);
     if (!result.ok) {
-      emitError(socket, result.code, result.message);
+      emitError(socket, result.error.code, result.error.message);
       return;
     }
 
-    const match = result.match;
+    const match = result.data;
 
     io.to(match.id).emit('placement_started', {
       boardSize: match.boardSize,
@@ -344,7 +344,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
 
   socket.on('place_ships', (data: { ships: ShipPlacement[] }) => {
     if (!session.matchId) {
-      emitError(socket, 'NOT_IN_MATCH', 'You are not in a match');
+      emitError(socket, ErrorCode.NOT_IN_MATCH, 'You are not in a match');
       return;
     }
 
@@ -352,7 +352,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
     if (!match) return;
 
     if (match.phase !== 'placing') {
-      emitError(socket, 'WRONG_PHASE', 'Not in placement phase');
+      emitError(socket, ErrorCode.WRONG_PHASE, 'Not in placement phase');
       return;
     }
 
@@ -360,7 +360,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
     if (!player) return;
 
     if (player.placementReady) {
-      emitError(socket, 'ALREADY_PLACED', 'Ships already submitted');
+      emitError(socket, ErrorCode.ALREADY_PLACED, 'Ships already submitted');
       return;
     }
 
@@ -388,7 +388,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
 
   socket.on('fire_shot', (data: { x: number; y: number }) => {
     if (!session.matchId) {
-      emitError(socket, 'NOT_IN_MATCH', 'You are not in a match');
+      emitError(socket, ErrorCode.NOT_IN_MATCH, 'You are not in a match');
       return;
     }
 
@@ -396,19 +396,19 @@ export function registerHandlers(io: Server, socket: Socket): void {
     if (!match) return;
 
     if (match.phase !== 'combat') {
-      emitError(socket, 'WRONG_PHASE', 'Not in combat phase');
+      emitError(socket, ErrorCode.WRONG_PHASE, 'Not in combat phase');
       return;
     }
 
     const player = match.players.get(session.id);
     if (!player?.alive) {
-      emitError(socket, 'PLAYER_ELIMINATED', 'You have been eliminated');
+      emitError(socket, ErrorCode.PLAYER_ELIMINATED, 'You have been eliminated');
       return;
     }
 
     const activeId = match.turnOrder[match.activeTurnIndex];
     if (activeId !== session.id) {
-      emitError(socket, 'NOT_YOUR_TURN', "It's not your turn");
+      emitError(socket, ErrorCode.NOT_YOUR_TURN, "It's not your turn");
       return;
     }
 
@@ -418,7 +418,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
 
   socket.on('rejoin_match', (data: { matchId: string }) => {
     if (session.matchId && session.matchId !== data.matchId) {
-      emitError(socket, 'ALREADY_IN_MATCH', 'You are already in a different match');
+      emitError(socket, ErrorCode.ALREADY_IN_MATCH, 'You are already in a different match');
       return;
     }
 
@@ -431,7 +431,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
 
     const player = match.players.get(session.id);
     if (!player) {
-      emitError(socket, 'NOT_IN_MATCH', 'You are not in this match');
+      emitError(socket, ErrorCode.NOT_IN_MATCH, 'You are not in this match');
       return;
     }
 

@@ -137,7 +137,7 @@ export function connectSocket(displayName: string) {
 
   // --- Reconnect state restore ---
 
-  socket.on('state_restore', (view) => {
+  socket.on('state_sync', (view) => {
     applyFullState(view);
   });
 

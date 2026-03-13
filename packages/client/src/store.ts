@@ -10,6 +10,9 @@ import type {
   HitResult,
   GameError,
 } from '@battleship/shared';
+import { SHIP_DEFINITIONS } from '@battleship/shared';
+import { estimatedServerNow } from './time-sync';
+import { safeSessionRemove } from './session-storage';
 
 export type ViewMode = 'combat' | 'fleet';
 
@@ -45,6 +48,8 @@ export interface GameState {
   orientation: 'horizontal' | 'vertical';
   placedShips: ShipPlacement[];
   placementReady: boolean;
+  readyPlayerIds: string[];
+  shipDefs: { type: string; size: number }[];
 
   // Combat UI
   viewMode: ViewMode;
@@ -95,6 +100,8 @@ const initialGameState = {
   orientation: 'horizontal' as const,
   placedShips: [],
   placementReady: false,
+  readyPlayerIds: [],
+  shipDefs: SHIP_DEFINITIONS,
   viewMode: 'combat' as const,
   lastShotResult: null,
   gameOverResult: null,
@@ -137,13 +144,23 @@ export const useGameStore = create<GameState>((set) => ({
   clearError: () => set({ error: null }),
 
   returnToLobby: () =>
-    set({
+    set((s) => ({
       ...initialGameState,
-      connected: useGameStore.getState().connected,
-      displayName: useGameStore.getState().displayName,
-      myPlayerId: useGameStore.getState().myPlayerId,
-    }),
+      connected: s.connected,
+      displayName: s.displayName,
+      myPlayerId: s.myPlayerId,
+    })),
 }));
+
+// --- Helpers ---
+
+function updatePlayer(
+  players: PublicPlayerInfo[],
+  id: string,
+  patch: Partial<PublicPlayerInfo>,
+): PublicPlayerInfo[] {
+  return players.map((p) => (p.id === id ? { ...p, ...patch } : p));
+}
 
 // --- Internal actions called by socket event handlers ---
 
@@ -163,7 +180,7 @@ export function applyRoomCreated(data: { inviteCode: string; matchId: string }) 
             alive: true,
             hits: 0,
             misses: 0,
-            shipsRemaining: 5,
+            shipsRemaining: SHIP_DEFINITIONS.length,
             connected: true,
           },
         ]
@@ -184,7 +201,7 @@ export function applyPlayerJoined(data: { playerId: string; displayName: string 
           alive: true,
           hits: 0,
           misses: 0,
-          shipsRemaining: 5,
+          shipsRemaining: SHIP_DEFINITIONS.length,
           connected: true,
         },
       ],
@@ -216,18 +233,20 @@ export function applyPlacementStarted(data: {
   useGameStore.setState({
     phase: 'placing',
     boardSize: data.boardSize,
-    placementEndsAt: Date.now() + data.timeLimit * 1000,
+    placementEndsAt: estimatedServerNow() + data.timeLimit * 1000,
+    shipDefs: data.shipDefs,
     placedShips: [],
     selectedShipType: null,
     placementReady: false,
+    readyPlayerIds: [],
   });
 }
 
 export function applyPlayerReady(data: { playerId: string }) {
   useGameStore.setState((s) => ({
-    players: s.players.map((p) =>
-      p.id === data.playerId ? { ...p } : p,
-    ),
+    readyPlayerIds: s.readyPlayerIds.includes(data.playerId)
+      ? s.readyPlayerIds
+      : [...s.readyPlayerIds, data.playerId],
   }));
 }
 
@@ -237,15 +256,15 @@ export function applyCombatStarted(data: {
   turnTimeLimit: number;
   turnEndsAt?: number;
 }) {
-  useGameStore.setState({
-    phase: 'combat',
+  useGameStore.setState((s) => ({
+    phase: 'combat' as const,
     activePlayerId: data.activePlayerId,
-    isMyTurn: data.activePlayerId === useGameStore.getState().myPlayerId,
+    isMyTurn: data.activePlayerId === s.myPlayerId,
     turnNumber: 1,
     turnEndsAt: data.turnEndsAt ?? null,
-    viewMode: 'combat',
+    viewMode: 'combat' as const,
     placementEndsAt: null,
-  });
+  }));
 }
 
 export function applyShotResult(data: {
@@ -273,7 +292,7 @@ export function applyShotResult(data: {
     if (!isMe) {
       myShips = s.myShips.map((ship) => {
         const hitOnThis = data.results.find(
-          (r) => r.targetPlayerId === s.myPlayerId && r.hit && !r.sunk,
+          (r) => r.targetPlayerId === s.myPlayerId && r.hit,
         );
         if (!hitOnThis) return ship;
         const alreadyHit = ship.hits.some((h) => h.x === data.x && h.y === data.y);
@@ -284,16 +303,11 @@ export function applyShotResult(data: {
       });
     }
 
-    const players = s.players.map((p) => {
-      if (p.id === data.playerId) {
-        return {
-          ...p,
-          hits: p.hits + (anyHit ? 1 : 0),
-          misses: p.misses + (anyHit ? 0 : 1),
-        };
-      }
-      return p;
-    });
+    const players = s.players.map((p) =>
+      p.id === data.playerId
+        ? { ...p, hits: p.hits + (anyHit ? 1 : 0), misses: p.misses + (anyHit ? 0 : 1) }
+        : p,
+    );
 
     return {
       shots: [...s.shots, newShot],
@@ -309,12 +323,12 @@ export function applyTurnChange(data: {
   turnNumber: number;
   turnEndsAt: number;
 }) {
-  useGameStore.setState({
+  useGameStore.setState((s) => ({
     activePlayerId: data.activePlayerId,
-    isMyTurn: data.activePlayerId === useGameStore.getState().myPlayerId,
+    isMyTurn: data.activePlayerId === s.myPlayerId,
     turnNumber: data.turnNumber,
     turnEndsAt: data.turnEndsAt,
-  });
+  }));
 }
 
 export function applyShipSunk(data: { ownerId: string; ship: Ship }) {
@@ -337,9 +351,7 @@ export function applyPlayerEliminated(data: {
   ships: Ship[];
 }) {
   useGameStore.setState((s) => ({
-    players: s.players.map((p) =>
-      p.id === data.playerId ? { ...p, alive: false, shipsRemaining: 0 } : p,
-    ),
+    players: updatePlayer(s.players, data.playerId, { alive: false, shipsRemaining: 0 }),
     sunkShips: [
       ...s.sunkShips,
       ...data.ships.map((ship) => ({ ownerId: data.playerId, ship })),
@@ -349,17 +361,13 @@ export function applyPlayerEliminated(data: {
 
 export function applyPlayerDisconnected(data: { playerId: string }) {
   useGameStore.setState((s) => ({
-    players: s.players.map((p) =>
-      p.id === data.playerId ? { ...p, connected: false } : p,
-    ),
+    players: updatePlayer(s.players, data.playerId, { connected: false }),
   }));
 }
 
 export function applyPlayerReconnected(data: { playerId: string }) {
   useGameStore.setState((s) => ({
-    players: s.players.map((p) =>
-      p.id === data.playerId ? { ...p, connected: true } : p,
-    ),
+    players: updatePlayer(s.players, data.playerId, { connected: true }),
   }));
 }
 
@@ -367,6 +375,7 @@ export function applyGameOver(data: {
   winner: string;
   rankings: PlayerResult[];
 }) {
+  safeSessionRemove('matchId');
   useGameStore.setState({
     phase: 'finished',
     gameOverResult: { winnerId: data.winner, rankings: data.rankings },

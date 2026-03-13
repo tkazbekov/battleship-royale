@@ -7,7 +7,6 @@ export function GameOverScreen() {
   const gameOverResult = useGameStore((s) => s.gameOverResult);
   const players = useGameStore((s) => s.players);
   const myPlayerId = useGameStore((s) => s.myPlayerId);
-  const returnToLobby = useGameStore((s) => s.returnToLobby);
 
   const winner = useMemo(() => {
     if (!gameOverResult) return null;
@@ -18,7 +17,6 @@ export function GameOverScreen() {
 
   const handleReturn = () => {
     emitLeaveMatch();
-    returnToLobby();
   };
 
   if (!gameOverResult) return null;

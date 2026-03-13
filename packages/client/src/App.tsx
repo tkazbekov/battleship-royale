@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { useGameStore } from './store';
 import { connectSocket } from './socket';
+import { safeSessionGet } from './session-storage';
 import { LobbyScreen } from './screens/LobbyScreen';
 import { PlacementScreen } from './screens/PlacementScreen';
 import { CombatScreen } from './screens/CombatScreen';
@@ -15,7 +16,7 @@ function App() {
   const clearError = useGameStore((s) => s.clearError);
 
   useEffect(() => {
-    const savedToken = sessionStorage.getItem('sessionToken');
+    const savedToken = safeSessionGet('sessionToken');
     if (savedToken) {
       connectSocket('');
     }

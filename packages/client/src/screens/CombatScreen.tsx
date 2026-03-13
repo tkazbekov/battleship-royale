@@ -1,6 +1,7 @@
-import { useEffect, useCallback, useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 import { useGameStore } from '../store';
 import { emitFireShot } from '../socket';
+import { useKeyboardShortcut } from '../hooks/useKeyboardShortcut';
 import { Board } from '../components/Board';
 import { PlayerList } from '../components/PlayerList';
 import { Timer } from '../components/Timer';
@@ -38,16 +39,7 @@ export function CombatScreen() {
     [isMyTurn, viewMode, shots, myPlayerId],
   );
 
-  useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      if (e.code === 'Space') {
-        e.preventDefault();
-        toggleViewMode();
-      }
-    };
-    window.addEventListener('keydown', handler);
-    return () => window.removeEventListener('keydown', handler);
-  }, [toggleViewMode]);
+  useKeyboardShortcut('Space', toggleViewMode);
 
   const lastShot = lastShotResult ? { x: lastShotResult.x, y: lastShotResult.y } : null;
 

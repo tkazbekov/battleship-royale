@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import './Cell.css';
 
 export type CellStatus =
@@ -21,7 +22,7 @@ interface CellProps {
   onContextMenu?: (x: number, y: number) => void;
 }
 
-export function Cell({
+export const Cell = memo(function Cell({
   x,
   y,
   status,
@@ -46,4 +47,4 @@ export function Cell({
       {status === 'miss' && <span className="cell__marker cell__marker--miss" />}
     </div>
   );
-}
+});

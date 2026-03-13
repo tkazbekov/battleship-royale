@@ -1,12 +1,15 @@
-import { useState, useCallback, useEffect, useMemo } from 'react';
+import { useState, useCallback, useMemo } from 'react';
 import { SHIP_DEFINITIONS } from '@battleship/shared';
 import type { Cell as CellType, ShipPlacement, Ship } from '@battleship/shared';
 import { useGameStore } from '../store';
 import { emitPlaceShips } from '../socket';
+import { useKeyboardShortcut } from '../hooks/useKeyboardShortcut';
 import { Board } from '../components/Board';
 import { ShipTray } from '../components/ShipTray';
 import { Timer } from '../components/Timer';
 import './PlacementScreen.css';
+
+const SHIP_DEF_MAP = new Map(SHIP_DEFINITIONS.map((d) => [d.type, d]));
 
 function computeShipCells(
   origin: CellType,
@@ -30,7 +33,7 @@ function isWithinBounds(cells: CellType[], boardSize: number): boolean {
 function overlapsOwnShips(cells: CellType[], placed: ShipPlacement[]): boolean {
   const occupied = new Set<string>();
   for (const p of placed) {
-    const def = SHIP_DEFINITIONS.find((d) => d.type === p.type);
+    const def = SHIP_DEF_MAP.get(p.type);
     if (!def) continue;
     const pCells = computeShipCells(p.origin, def.size, p.direction);
     for (const c of pCells) {
@@ -42,13 +45,25 @@ function overlapsOwnShips(cells: CellType[], placed: ShipPlacement[]): boolean {
 
 function placementsToShips(placements: ShipPlacement[]): Ship[] {
   return placements.map((p) => {
-    const def = SHIP_DEFINITIONS.find((d) => d.type === p.type)!;
+    const def = SHIP_DEF_MAP.get(p.type)!;
     return {
       type: p.type,
       cells: computeShipCells(p.origin, def.size, p.direction),
       hits: [],
       sunk: false,
     };
+  });
+}
+
+function findPlacementAtCell(
+  placements: ShipPlacement[],
+  x: number,
+  y: number,
+): ShipPlacement | undefined {
+  return placements.find((p) => {
+    const def = SHIP_DEF_MAP.get(p.type)!;
+    const cells = computeShipCells(p.origin, def.size, p.direction);
+    return cells.some((c) => c.x === x && c.y === y);
   });
 }
 
@@ -67,7 +82,7 @@ export function PlacementScreen() {
   const [hoverCell, setHoverCell] = useState<CellType | null>(null);
 
   const selectedDef = selectedShipType
-    ? SHIP_DEFINITIONS.find((d) => d.type === selectedShipType) ?? null
+    ? SHIP_DEF_MAP.get(selectedShipType) ?? null
     : null;
 
   const ghost = useMemo(() => {
@@ -85,11 +100,7 @@ export function PlacementScreen() {
     (x: number, y: number) => {
       if (placementReady) return;
 
-      const clickedPlacement = placedShips.find((p) => {
-        const def = SHIP_DEFINITIONS.find((d) => d.type === p.type)!;
-        const cells = computeShipCells(p.origin, def.size, p.direction);
-        return cells.some((c) => c.x === x && c.y === y);
-      });
+      const clickedPlacement = findPlacementAtCell(placedShips, x, y);
       if (clickedPlacement && !selectedShipType) {
         removePlacedShip(clickedPlacement.type);
         return;
@@ -117,11 +128,7 @@ export function PlacementScreen() {
   const handleRightClick = useCallback(
     (x: number, y: number) => {
       if (placementReady) return;
-      const clickedPlacement = placedShips.find((p) => {
-        const def = SHIP_DEFINITIONS.find((d) => d.type === p.type)!;
-        const cells = computeShipCells(p.origin, def.size, p.direction);
-        return cells.some((c) => c.x === x && c.y === y);
-      });
+      const clickedPlacement = findPlacementAtCell(placedShips, x, y);
       if (clickedPlacement) {
         removePlacedShip(clickedPlacement.type);
       }
@@ -129,16 +136,7 @@ export function PlacementScreen() {
     [placementReady, placedShips, removePlacedShip],
   );
 
-  useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      if (e.code === 'Space') {
-        e.preventDefault();
-        toggleOrientation();
-      }
-    };
-    window.addEventListener('keydown', handler);
-    return () => window.removeEventListener('keydown', handler);
-  }, [toggleOrientation]);
+  useKeyboardShortcut('Space', toggleOrientation);
 
   const handleSelectShip = (type: string) => {
     if (placementReady) return;

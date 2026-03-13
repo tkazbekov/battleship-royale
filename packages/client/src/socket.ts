@@ -21,7 +21,8 @@ import {
   setMyPlayerId,
   setLobbyMode,
 } from './store';
-import { performTimeSync, setServerOffset } from './time-sync';
+import { performTimeSync } from './time-sync';
+import { safeSessionGet, safeSessionSet, safeSessionRemove } from './session-storage';
 
 let socket: Socket | null = null;
 
@@ -32,7 +33,7 @@ export function getSocket(): Socket | null {
 export function connectSocket(displayName: string) {
   if (socket?.connected) return;
 
-  const token = sessionStorage.getItem('sessionToken') ?? undefined;
+  const token = safeSessionGet('sessionToken') ?? undefined;
 
   socket = io(window.location.origin, {
     auth: { token, displayName },
@@ -56,11 +57,11 @@ export function connectSocket(displayName: string) {
   });
 
   socket.on('session', (data: { token: string; playerId: string; displayName: string }) => {
-    sessionStorage.setItem('sessionToken', data.token);
+    safeSessionSet('sessionToken', data.token);
     setMyPlayerId(data.playerId);
     useGameStore.setState({ displayName: data.displayName });
 
-    const matchId = sessionStorage.getItem('matchId');
+    const matchId = safeSessionGet('matchId');
     if (matchId) {
       socket!.emit('rejoin_match', { matchId });
     }
@@ -69,12 +70,12 @@ export function connectSocket(displayName: string) {
   // --- Lobby events ---
 
   socket.on('room_created', (data) => {
-    sessionStorage.setItem('matchId', data.matchId);
+    safeSessionSet('matchId', data.matchId);
     applyRoomCreated(data);
   });
 
   socket.on('match_found', (data) => {
-    sessionStorage.setItem('matchId', data.matchId);
+    safeSessionSet('matchId', data.matchId);
     applyMatchFound(data);
   });
 
@@ -133,20 +134,13 @@ export function connectSocket(displayName: string) {
   // --- Match expired (stale rejoin) ---
 
   socket.on('match_expired', () => {
-    sessionStorage.removeItem('matchId');
+    safeSessionRemove('matchId');
   });
 
   // --- Reconnect state restore ---
 
   socket.on('state_sync', (view) => {
     applyFullState(view);
-  });
-
-  // --- Time sync ---
-
-  socket.on('time_sync_response', (data: { clientTime: number; serverTime: number }) => {
-    const rtt = Date.now() - data.clientTime;
-    setServerOffset(data.serverTime - data.clientTime - rtt / 2);
   });
 
   // --- Error ---
@@ -158,31 +152,45 @@ export function connectSocket(displayName: string) {
 
 // --- Client → Server emitters ---
 
+function guardedEmit(event: string, data: unknown): boolean {
+  if (!socket?.connected) {
+    applyError({ code: 'INTERNAL_ERROR', message: 'Not connected to server' });
+    return false;
+  }
+  socket.emit(event, data);
+  return true;
+}
+
 export function emitCreateRoom(maxPlayers?: number) {
   setLobbyMode('creating');
-  socket?.emit('create_room', { maxPlayers });
+  if (!guardedEmit('create_room', { maxPlayers })) {
+    setLobbyMode('idle');
+  }
 }
 
 export function emitJoinRoom(inviteCode: string) {
   setLobbyMode('joining');
-  socket?.emit('join_room', { inviteCode });
+  if (!guardedEmit('join_room', { inviteCode })) {
+    setLobbyMode('idle');
+  }
 }
 
 export function emitStartGame() {
-  socket?.emit('start_game', {});
+  guardedEmit('start_game', {});
 }
 
 export function emitPlaceShips(ships: ShipPlacement[]) {
-  socket?.emit('place_ships', { ships });
-  useGameStore.setState({ placementReady: true });
+  if (guardedEmit('place_ships', { ships })) {
+    useGameStore.setState({ placementReady: true });
+  }
 }
 
 export function emitFireShot(x: number, y: number) {
-  socket?.emit('fire_shot', { x, y });
+  guardedEmit('fire_shot', { x, y });
 }
 
 export function emitLeaveMatch() {
-  socket?.emit('leave_match', {});
-  sessionStorage.removeItem('matchId');
+  guardedEmit('leave_match', {});
+  safeSessionRemove('matchId');
   useGameStore.getState().returnToLobby();
 }

@@ -294,7 +294,23 @@ export function registerHandlers(io: Server, socket: Socket): void {
     session.matchId = match.id;
     socket.join(match.id);
 
-    io.to(match.id).emit('player_joined', {
+    const players = [...match.players.values()].map((p) => ({
+      id: p.id,
+      displayName: p.displayName,
+      alive: p.alive,
+      hits: p.hits,
+      misses: p.misses,
+      shipsRemaining: p.ships.filter((s) => !s.sunk).length,
+      connected: p.connected,
+    }));
+
+    socket.emit('match_found', {
+      matchId: match.id,
+      players,
+      boardSize: match.boardSize,
+    });
+
+    socket.to(match.id).emit('player_joined', {
       playerId: session.id,
       displayName: session.displayName,
     });

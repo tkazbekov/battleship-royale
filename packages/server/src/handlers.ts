@@ -306,6 +306,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
 
     socket.emit('match_found', {
       matchId: match.id,
+      inviteCode: match.settings.inviteCode!,
       players,
       boardSize: match.boardSize,
     });

@@ -193,11 +193,13 @@ export function applyPlayerJoined(data: { playerId: string; displayName: string 
 
 export function applyMatchFound(data: {
   matchId: string;
+  inviteCode: string;
   players: PublicPlayerInfo[];
   boardSize: number;
 }) {
   useGameStore.setState({
     matchId: data.matchId,
+    inviteCode: data.inviteCode,
     players: data.players,
     boardSize: data.boardSize,
     phase: 'waiting',

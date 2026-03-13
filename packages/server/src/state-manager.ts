@@ -1,5 +1,6 @@
 import type {
   MatchState,
+  PlayerState,
   PlayerView,
   PublicPlayerInfo,
   RevealedShip,
@@ -19,8 +20,20 @@ export function deleteMatch(matchId: string): void {
   matches.delete(matchId);
 }
 
-export function getAllMatches(): Map<string, MatchState> {
-  return matches;
+export function getMatchIds(): string[] {
+  return [...matches.keys()];
+}
+
+export function toPublicPlayerInfo(p: PlayerState): PublicPlayerInfo {
+  return {
+    id: p.id,
+    displayName: p.displayName,
+    alive: p.alive,
+    hits: p.hits,
+    misses: p.misses,
+    shipsRemaining: p.ships.filter((s) => !s.sunk).length,
+    connected: p.connected,
+  };
 }
 
 export function getPlayerView(matchId: string, playerId: string): PlayerView | null {
@@ -30,15 +43,7 @@ export function getPlayerView(matchId: string, playerId: string): PlayerView | n
   const player = match.players.get(playerId);
   if (!player) return null;
 
-  const players: PublicPlayerInfo[] = [...match.players.values()].map((p) => ({
-    id: p.id,
-    displayName: p.displayName,
-    alive: p.alive,
-    hits: p.hits,
-    misses: p.misses,
-    shipsRemaining: p.ships.filter((s) => !s.sunk).length,
-    connected: p.connected,
-  }));
+  const players: PublicPlayerInfo[] = [...match.players.values()].map(toPublicPlayerInfo);
 
   const sunkShips: RevealedShip[] = [];
   for (const [ownerId, p] of match.players) {

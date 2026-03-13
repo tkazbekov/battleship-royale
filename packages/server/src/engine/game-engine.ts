@@ -10,7 +10,6 @@ import {
   type PlayerResult,
   type Result,
   SHIP_DEFINITIONS,
-  BOARD_SIZE,
   ErrorCode,
 } from '@battleship/shared';
 
@@ -94,7 +93,7 @@ export function processShot(
   }
 
   const alreadyFired = state.shots.some(
-    (s: { playerId: string; x: number; y: number }) => s.playerId === playerId && s.x === x && s.y === y,
+    (s) => s.playerId === playerId && s.x === x && s.y === y,
   );
   if (alreadyFired) {
     return { ok: false, error: { code: ErrorCode.ALREADY_FIRED, message: 'You already fired at this cell' } };

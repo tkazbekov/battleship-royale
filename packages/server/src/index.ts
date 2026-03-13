@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { Server } from 'socket.io';
-import { registerAuthMiddleware, handleConnection } from './connection.js';
+import { registerSessionMiddleware, handleConnection, cleanupStaleSessions } from './connection.js';
 import { registerHandlers } from './handlers.js';
 import { cleanupAbandonedMatches } from './match-manager.js';
 
@@ -22,7 +22,7 @@ const io = new Server(httpServer, {
   },
 });
 
-registerAuthMiddleware(io);
+registerSessionMiddleware(io);
 
 io.on('connection', (socket) => {
   handleConnection(socket);
@@ -30,6 +30,7 @@ io.on('connection', (socket) => {
 });
 
 setInterval(cleanupAbandonedMatches, 60_000);
+setInterval(cleanupStaleSessions, 60_000);
 
 httpServer.listen(PORT, () => {
   console.log(`Game server listening on port ${PORT}`);

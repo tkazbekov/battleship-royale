@@ -8,7 +8,8 @@ import {
   RECONNECT_TIMEOUT,
   ErrorCode,
 } from '@battleship/shared';
-import { getMatch, setMatch, deleteMatch, getAllMatches } from './state-manager.js';
+import { getMatch, setMatch, deleteMatch, getMatchIds } from './state-manager.js';
+import { clearMatchTimers } from './timers.js';
 
 function generateInviteCode(): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -20,6 +21,28 @@ function generateInviteCode(): string {
 }
 
 const inviteCodes = new Map<string, string>();
+
+function shuffle<T>(arr: T[]): T[] {
+  const a = [...arr];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+function createDefaultPlayer(id: string, displayName: string): PlayerState {
+  return {
+    id,
+    displayName,
+    ships: [],
+    hits: 0,
+    misses: 0,
+    alive: true,
+    connected: true,
+    placementReady: false,
+  };
+}
 
 export function createRoom(playerId: string, displayName: string): MatchState {
   const matchId = uuidv4();
@@ -39,16 +62,7 @@ export function createRoom(playerId: string, displayName: string): MatchState {
     inviteCode: code,
   };
 
-  const player: PlayerState = {
-    id: playerId,
-    displayName,
-    ships: [],
-    hits: 0,
-    misses: 0,
-    alive: true,
-    connected: true,
-    placementReady: false,
-  };
+  const player = createDefaultPlayer(playerId, displayName);
 
   const state: MatchState = {
     id: matchId,
@@ -84,18 +98,7 @@ export function joinRoom(
   if (match.players.size >= match.settings.maxPlayers) return { ok: false, error: { code: ErrorCode.ROOM_FULL, message: 'Room is full' } };
   if (match.players.has(playerId)) return { ok: true, data: match };
 
-  const player: PlayerState = {
-    id: playerId,
-    displayName,
-    ships: [],
-    hits: 0,
-    misses: 0,
-    alive: true,
-    connected: true,
-    placementReady: false,
-  };
-
-  match.players.set(playerId, player);
+  match.players.set(playerId, createDefaultPlayer(playerId, displayName));
   return { ok: true, data: match };
 }
 
@@ -114,8 +117,7 @@ export function startGame(
   match.phase = 'placing';
   match.startedAt = Date.now();
 
-  const shuffled = [...match.players.keys()].sort(() => Math.random() - 0.5);
-  match.turnOrder = shuffled;
+  match.turnOrder = shuffle([...match.players.keys()]);
 
   return { ok: true, data: match };
 }
@@ -132,6 +134,7 @@ export function removePlayer(matchId: string, playerId: string): void {
 }
 
 export function cleanupMatch(matchId: string): void {
+  clearMatchTimers(matchId);
   const match = getMatch(matchId);
   if (match?.settings.inviteCode) {
     inviteCodes.delete(match.settings.inviteCode);
@@ -140,24 +143,25 @@ export function cleanupMatch(matchId: string): void {
 }
 
 export function cleanupAbandonedMatches(): void {
-  for (const [matchId, match] of getAllMatches()) {
-    if (match.phase === 'finished') {
-      const allDisconnected = [...match.players.values()].every((p) => !p.connected);
-      if (allDisconnected) {
-        cleanupMatch(matchId);
-      }
-    }
+  for (const matchId of getMatchIds()) {
+    const match = getMatch(matchId);
+    if (!match) continue;
 
     const allDisconnected = [...match.players.values()].every((p) => !p.connected);
-    if (allDisconnected && match.phase !== 'finished') {
-      const oldestDisconnect = Math.min(
-        ...[...match.players.values()]
-          .filter((p) => p.disconnectedAt)
-          .map((p) => p.disconnectedAt!),
-      );
-      if (Date.now() - oldestDisconnect > 60_000) {
-        cleanupMatch(matchId);
-      }
+    if (!allDisconnected) continue;
+
+    if (match.phase === 'finished') {
+      cleanupMatch(matchId);
+      continue;
+    }
+
+    const oldestDisconnect = Math.min(
+      ...[...match.players.values()]
+        .filter((p) => p.disconnectedAt)
+        .map((p) => p.disconnectedAt!),
+    );
+    if (Date.now() - oldestDisconnect > 60_000) {
+      cleanupMatch(matchId);
     }
   }
 }

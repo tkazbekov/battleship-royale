@@ -147,12 +147,26 @@ export const useGameStore = create<GameState>((set) => ({
 // --- Internal actions called by socket event handlers ---
 
 export function applyRoomCreated(data: { inviteCode: string; matchId: string }) {
+  const { myPlayerId, displayName } = useGameStore.getState();
   useGameStore.setState({
     inviteCode: data.inviteCode,
     matchId: data.matchId,
     isRoomCreator: true,
     lobbyMode: 'waiting',
     phase: 'waiting',
+    players: myPlayerId
+      ? [
+          {
+            id: myPlayerId,
+            displayName,
+            alive: true,
+            hits: 0,
+            misses: 0,
+            shipsRemaining: 5,
+            connected: true,
+          },
+        ]
+      : [],
   });
 }
 

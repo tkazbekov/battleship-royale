@@ -129,6 +129,12 @@ export function connectSocket(displayName: string) {
     applyGameOver(data);
   });
 
+  // --- Match expired (stale rejoin) ---
+
+  socket.on('match_expired', () => {
+    sessionStorage.removeItem('matchId');
+  });
+
   // --- Reconnect state restore ---
 
   socket.on('state_restore', (view) => {

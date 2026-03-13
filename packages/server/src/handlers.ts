@@ -29,30 +29,23 @@ function advanceTurn(io: Server, matchId: string): void {
   if (!match || match.phase !== 'combat') return;
 
   let nextIndex = (match.activeTurnIndex + 1) % match.turnOrder.length;
-  let attempts = 0;
+  let found = false;
 
-  while (attempts < match.turnOrder.length) {
-    const nextPlayerId = match.turnOrder[nextIndex];
-    const nextPlayer = match.players.get(nextPlayerId);
-
-    if (nextPlayer?.alive && nextPlayer.connected) break;
-    if (nextPlayer?.alive && !nextPlayer.connected) break;
-
+  for (let i = 0; i < match.turnOrder.length; i++) {
+    const candidate = match.players.get(match.turnOrder[nextIndex]);
+    if (candidate?.alive && candidate.connected) {
+      found = true;
+      break;
+    }
     nextIndex = (nextIndex + 1) % match.turnOrder.length;
-    attempts++;
   }
+
+  if (!found) return;
 
   match.activeTurnIndex = nextIndex;
   match.turnNumber++;
 
   const activePlayerId = match.turnOrder[match.activeTurnIndex];
-  const activePlayer = match.players.get(activePlayerId);
-
-  if (activePlayer && !activePlayer.connected) {
-    advanceTurn(io, matchId);
-    return;
-  }
-
   const turnEndsAt = Date.now() + match.settings.turnTimeLimit * 1000;
 
   io.to(matchId).emit('turn_change', {
@@ -116,7 +109,13 @@ function startPlacementTimer(io: Server, matchId: string): void {
 
     for (const [playerId, player] of current.players) {
       if (!player.placementReady) {
-        const existing: ShipPlacement[] = [];
+        const existing: ShipPlacement[] = player.ships.map((ship) => ({
+          type: ship.type,
+          origin: ship.cells[0],
+          direction: ship.cells.length > 1 && ship.cells[1].x !== ship.cells[0].x
+            ? 'horizontal' as const
+            : 'vertical' as const,
+        }));
         const placements = autoPlaceShips(current.boardSize, existing);
         const result = validatePlacement(current.boardSize, placements);
         if (result.ok) {
@@ -168,12 +167,16 @@ function handleShotLogic(
   playerId: string,
   x: number,
   y: number,
+  errorSocket?: Socket,
 ): void {
   const match = getMatch(matchId);
   if (!match) return;
 
   const result = processShot(match, playerId, x, y);
-  if (!result.ok) return;
+  if (!result.ok) {
+    if (errorSocket) emitError(errorSocket, result.error.code, result.error.message);
+    return;
+  }
 
   const { results, eliminatedPlayers } = result.data;
 
@@ -236,10 +239,19 @@ function handleShotLogic(
   }
 }
 
+function clearStaleMatch(session: Session): void {
+  if (!session.matchId) return;
+  const match = getMatch(session.matchId);
+  if (!match || match.phase === 'finished') {
+    session.matchId = null;
+  }
+}
+
 export function registerHandlers(io: Server, socket: Socket): void {
   const session = socket.data.session as Session;
 
   socket.on('create_room', (_, callback) => {
+    clearStaleMatch(session);
     if (session.matchId) {
       emitError(socket, 'ALREADY_IN_MATCH', 'You are already in a match');
       return;
@@ -255,6 +267,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
   });
 
   socket.on('join_room', (data: { inviteCode: string }, callback) => {
+    clearStaleMatch(session);
     if (session.matchId) {
       emitError(socket, 'ALREADY_IN_MATCH', 'You are already in a match');
       return;
@@ -370,82 +383,26 @@ export function registerHandlers(io: Server, socket: Socket): void {
       return;
     }
 
-    const result = processShot(match, session.id, data.x, data.y);
-    if (!result.ok) {
-      emitError(socket, result.error.code, result.error.message);
+    const activeId = match.turnOrder[match.activeTurnIndex];
+    if (activeId !== session.id) {
+      emitError(socket, 'NOT_YOUR_TURN', "It's not your turn");
       return;
     }
 
     clearTurnTimer(session.matchId);
-
-    const { results, eliminatedPlayers } = result.data;
-
-    match.shots.push({
-      x: data.x,
-      y: data.y,
-      playerId: session.id,
-      results,
-      turnNumber: match.turnNumber,
-      timestamp: Date.now(),
-    });
-
-    io.to(match.id).emit('shot_result', {
-      x: data.x,
-      y: data.y,
-      playerId: session.id,
-      results,
-    });
-
-    for (const sunkResult of results.filter((r) => r.sunk)) {
-      const target = match.players.get(sunkResult.targetPlayerId);
-      const sunkShip = target?.ships.find((s) => s.type === sunkResult.shipType && s.sunk);
-      if (sunkShip) {
-        io.to(match.id).emit('ship_sunk', {
-          ownerId: sunkResult.targetPlayerId,
-          ship: sunkShip,
-        });
-      }
-    }
-
-    for (const eliminatedId of eliminatedPlayers) {
-      const eliminated = match.players.get(eliminatedId);
-      if (eliminated) {
-        io.to(match.id).emit('player_eliminated', {
-          playerId: eliminatedId,
-          ships: eliminated.ships,
-        });
-      }
-    }
-
-    const gameOver = checkGameOver(match);
-    if (gameOver) {
-      match.phase = 'finished';
-      match.finishedAt = Date.now();
-      io.to(match.id).emit('game_over', {
-        winner: gameOver.winnerId,
-        rankings: gameOver.rankings,
-      });
-      return;
-    }
-
-    const isHit = results.length > 0;
-    if (isHit) {
-      const turnEndsAt = Date.now() + match.settings.turnTimeLimit * 1000;
-      io.to(match.id).emit('turn_change', {
-        activePlayerId: session.id,
-        turnNumber: match.turnNumber,
-        turnEndsAt,
-      });
-      startTurnTimer(io, session.matchId);
-    } else {
-      advanceTurn(io, session.matchId);
-    }
+    handleShotLogic(io, session.matchId, session.id, data.x, data.y, socket);
   });
 
   socket.on('rejoin_match', (data: { matchId: string }) => {
+    if (session.matchId && session.matchId !== data.matchId) {
+      emitError(socket, 'ALREADY_IN_MATCH', 'You are already in a different match');
+      return;
+    }
+
     const match = getMatch(data.matchId);
-    if (!match) {
-      emitError(socket, 'MATCH_NOT_FOUND', 'Match does not exist');
+    if (!match || match.phase === 'finished') {
+      session.matchId = null;
+      socket.emit('match_expired', { matchId: data.matchId });
       return;
     }
 
@@ -494,6 +451,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
     player.connected = false;
     player.disconnectedAt = Date.now();
     session.socketId = null;
+    socket.leave(match.id);
 
     io.to(match.id).emit('player_disconnected', {
       playerId: session.id,

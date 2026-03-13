@@ -10,6 +10,7 @@ import './App.css';
 function App() {
   const phase = useGameStore((s) => s.phase);
   const connected = useGameStore((s) => s.connected);
+  const myPlayerId = useGameStore((s) => s.myPlayerId);
   const error = useGameStore((s) => s.error);
   const clearError = useGameStore((s) => s.clearError);
 
@@ -40,10 +41,12 @@ function App() {
     <div className="app">
       <header className="app-header">
         <h1>Battleship Royale</h1>
-        <div className="connection-status">
-          <div className={`connection-dot ${connected ? '' : 'disconnected'}`} />
-          <span>{connected ? 'Connected' : 'Offline'}</span>
-        </div>
+        {myPlayerId && (
+          <div className="connection-status">
+            <div className={`connection-dot ${connected ? '' : 'disconnected'}`} />
+            <span>{connected ? 'Connected' : 'Offline'}</span>
+          </div>
+        )}
       </header>
       <main className="app-main">{screen}</main>
       {error && (

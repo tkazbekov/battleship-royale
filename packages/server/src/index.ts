@@ -6,7 +6,15 @@ import { cleanupAbandonedMatches } from './match-manager.js';
 
 const PORT = Number(process.env.PORT) || 3001;
 
-const httpServer = createServer();
+const httpServer = createServer((req, res) => {
+  if (req.url === '/health') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ status: 'ok' }));
+    return;
+  }
+  res.writeHead(404);
+  res.end();
+});
 const io = new Server(httpServer, {
   cors: {
     origin: process.env.CLIENT_ORIGIN || 'http://localhost:5173',

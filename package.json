@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "dev": "pnpm --filter @battleship/server dev & pnpm --filter @battleship/client dev",
+    "dev": "pnpm --filter @battleship/shared build && (pnpm --filter @battleship/server dev & pnpm --filter @battleship/client dev)",
     "build": "pnpm -r build",
     "test": "pnpm --filter @battleship/server test",
     "lint": "pnpm -r lint"

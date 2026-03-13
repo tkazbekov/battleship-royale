@@ -1,13 +1,12 @@
 {
   "name": "battleship-royale",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "private": true,
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "dev": "pnpm --filter @battleship/server dev & pnpm --filter @battleship/client dev",
+    "build": "pnpm -r build",
+    "test": "pnpm --filter @battleship/server test",
+    "lint": "pnpm -r lint"
   },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
   "packageManager": "pnpm@10.32.1"
 }

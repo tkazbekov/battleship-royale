@@ -1,0 +1,181 @@
+import { io, type Socket } from 'socket.io-client';
+import type { ShipPlacement } from '@battleship/shared';
+import {
+  useGameStore,
+  applyRoomCreated,
+  applyPlayerJoined,
+  applyMatchFound,
+  applyPlacementStarted,
+  applyPlayerReady,
+  applyCombatStarted,
+  applyShotResult,
+  applyTurnChange,
+  applyShipSunk,
+  applyPlayerEliminated,
+  applyPlayerDisconnected,
+  applyPlayerReconnected,
+  applyGameOver,
+  applyFullState,
+  applyError,
+  setConnected,
+  setMyPlayerId,
+  setLobbyMode,
+} from './store';
+import { performTimeSync, setServerOffset } from './time-sync';
+
+let socket: Socket | null = null;
+
+export function getSocket(): Socket | null {
+  return socket;
+}
+
+export function connectSocket(displayName: string) {
+  if (socket?.connected) return;
+
+  const token = sessionStorage.getItem('sessionToken') ?? undefined;
+
+  socket = io(window.location.origin, {
+    auth: { token, displayName },
+    reconnection: true,
+    reconnectionAttempts: 10,
+    reconnectionDelay: 1000,
+    reconnectionDelayMax: 5000,
+  });
+
+  socket.on('connect', () => {
+    setConnected(true);
+
+    performTimeSync(
+      (event, data) => socket!.emit(event, data),
+      (handler) => socket!.once('time_sync_response', handler),
+    );
+  });
+
+  socket.on('disconnect', () => {
+    setConnected(false);
+  });
+
+  socket.on('session', (data: { token: string; playerId: string }) => {
+    sessionStorage.setItem('sessionToken', data.token);
+    setMyPlayerId(data.playerId);
+
+    const matchId = sessionStorage.getItem('matchId');
+    if (matchId) {
+      socket!.emit('rejoin_match', { matchId });
+    }
+  });
+
+  // --- Lobby events ---
+
+  socket.on('room_created', (data) => {
+    sessionStorage.setItem('matchId', data.matchId);
+    applyRoomCreated(data);
+  });
+
+  socket.on('match_found', (data) => {
+    sessionStorage.setItem('matchId', data.matchId);
+    applyMatchFound(data);
+  });
+
+  socket.on('player_joined', (data) => {
+    applyPlayerJoined(data);
+  });
+
+  // --- Placement events ---
+
+  socket.on('placement_started', (data) => {
+    applyPlacementStarted(data);
+  });
+
+  socket.on('player_ready', (data) => {
+    applyPlayerReady(data);
+  });
+
+  // --- Combat events ---
+
+  socket.on('combat_started', (data) => {
+    applyCombatStarted(data);
+  });
+
+  socket.on('shot_result', (data) => {
+    applyShotResult(data);
+  });
+
+  socket.on('turn_change', (data) => {
+    applyTurnChange(data);
+  });
+
+  socket.on('ship_sunk', (data) => {
+    applyShipSunk(data);
+  });
+
+  socket.on('player_eliminated', (data) => {
+    applyPlayerEliminated(data);
+  });
+
+  // --- Connection events ---
+
+  socket.on('player_disconnected', (data) => {
+    applyPlayerDisconnected(data);
+  });
+
+  socket.on('player_reconnected', (data) => {
+    applyPlayerReconnected(data);
+  });
+
+  // --- Game over ---
+
+  socket.on('game_over', (data) => {
+    applyGameOver(data);
+  });
+
+  // --- Reconnect state restore ---
+
+  socket.on('state_restore', (view) => {
+    applyFullState(view);
+  });
+
+  // --- Time sync ---
+
+  socket.on('time_sync_response', (data: { clientTime: number; serverTime: number }) => {
+    const rtt = Date.now() - data.clientTime;
+    setServerOffset(data.serverTime - data.clientTime - rtt / 2);
+  });
+
+  // --- Error ---
+
+  socket.on('error', (data) => {
+    applyError(data);
+  });
+}
+
+// --- Client → Server emitters ---
+
+export function emitCreateRoom(maxPlayers?: number) {
+  setLobbyMode('creating');
+  socket?.emit('create_room', { maxPlayers });
+}
+
+export function emitJoinRoom(inviteCode: string) {
+  setLobbyMode('joining');
+  socket?.emit('join_room', { inviteCode });
+}
+
+export function emitStartGame() {
+  socket?.emit('start_game', {});
+}
+
+export function emitPlaceShips(ships: ShipPlacement[]) {
+  socket?.emit('place_ships', { ships });
+  useGameStore.setState({ placementReady: true });
+}
+
+export function emitFireShot(x: number, y: number) {
+  socket?.emit('fire_shot', { x, y });
+}
+
+export function emitLeaveMatch() {
+  socket?.emit('leave_match', {});
+  sessionStorage.removeItem('matchId');
+  useGameStore.getState().returnToLobby();
+}

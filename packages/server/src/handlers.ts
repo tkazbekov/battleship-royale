@@ -239,10 +239,16 @@ function handleShotLogic(
   }
 }
 
-function clearStaleMatch(session: Session): void {
+function clearStaleMatch(session: Session, socket: Socket): void {
   if (!session.matchId) return;
   const match = getMatch(session.matchId);
   if (!match || match.phase === 'finished') {
+    session.matchId = null;
+    return;
+  }
+  if (match.phase === 'waiting') {
+    socket.leave(match.id);
+    removePlayer(match.id, session.id);
     session.matchId = null;
   }
 }
@@ -251,7 +257,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
   const session = socket.data.session as Session;
 
   socket.on('create_room', (_, callback) => {
-    clearStaleMatch(session);
+    clearStaleMatch(session, socket);
     if (session.matchId) {
       emitError(socket, 'ALREADY_IN_MATCH', 'You are already in a match');
       return;
@@ -267,7 +273,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
   });
 
   socket.on('join_room', (data: { inviteCode: string }, callback) => {
-    clearStaleMatch(session);
+    clearStaleMatch(session, socket);
     if (session.matchId) {
       emitError(socket, 'ALREADY_IN_MATCH', 'You are already in a match');
       return;

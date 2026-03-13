@@ -55,9 +55,10 @@ export function connectSocket(displayName: string) {
     setConnected(false);
   });
 
-  socket.on('session', (data: { token: string; playerId: string }) => {
+  socket.on('session', (data: { token: string; playerId: string; displayName: string }) => {
     sessionStorage.setItem('sessionToken', data.token);
     setMyPlayerId(data.playerId);
+    useGameStore.setState({ displayName: data.displayName });
 
     const matchId = sessionStorage.getItem('matchId');
     if (matchId) {

@@ -1,4 +1,6 @@
+import { useEffect } from 'react';
 import { useGameStore } from './store';
+import { connectSocket } from './socket';
 import { LobbyScreen } from './screens/LobbyScreen';
 import { PlacementScreen } from './screens/PlacementScreen';
 import { CombatScreen } from './screens/CombatScreen';
@@ -10,6 +12,13 @@ function App() {
   const connected = useGameStore((s) => s.connected);
   const error = useGameStore((s) => s.error);
   const clearError = useGameStore((s) => s.clearError);
+
+  useEffect(() => {
+    const savedToken = sessionStorage.getItem('sessionToken');
+    if (savedToken) {
+      connectSocket('');
+    }
+  }, []);
 
   let screen: React.ReactNode;
   switch (phase) {

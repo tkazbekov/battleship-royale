@@ -131,8 +131,7 @@ Server → Client:  player_eliminated  { playerId, ships: Ship[] }
 ```
 Server → Client:  game_over  { 
   winner: playerId,
-  rankings: PlayerResult[],
-  stats: MatchStats 
+  rankings: PlayerResult[]
 }
 ```
 
@@ -213,10 +212,9 @@ interface MatchSettings {
   placementTimeLimit: number;    // seconds
   turnTimeLimit: number;         // seconds
   matchTimeLimit?: number;       // seconds, optional
+  reconnectTimeout: number;      // seconds, default 30
   isPrivate: boolean;
   inviteCode?: string;
-  rematchTimeout: number;          // seconds, default 60
-  rematchShortTimeout: number;     // seconds, default 10 (after majority votes yes)
 }
 ```
 
@@ -279,38 +277,41 @@ interface PublicPlayerInfo {
 
 | Event | Payload | Phase |
 |-------|---------|-------|
-| `find_match` | `{ maxPlayers? }` | lobby |
-| `create_room` | `{ maxPlayers? }` | lobby |
+| `find_match` *(deferred)* | `{ maxPlayers? }` | lobby |
+| `create_room` | `{}` | lobby |
 | `join_room` | `{ inviteCode }` | lobby |
 | `start_game` | `{}` | lobby (room creator only) |
 | `place_ships` | `{ ships: ShipPlacement[] }` | placing |
 | `fire_shot` | `{ x, y }` | combat |
 | `rejoin_match` | `{ matchId }` | any |
 | `leave_match` | `{}` | any |
-| `vote_rematch` | `{ accept: boolean }` | finished |
+| `vote_rematch` *(deferred)* | `{ accept: boolean }` | finished |
 | `time_sync` | `{ t }` | any |
 
 ### Server → Client
 
 | Event | Payload | Phase |
 |-------|---------|-------|
-| `match_found` | `{ matchId, players, boardSize }` | lobby → placing |
+| `session` | `{ token, playerId, displayName }` | on connect |
+| `match_found` | `{ matchId, inviteCode, players, boardSize }` | lobby |
 | `room_created` | `{ inviteCode, matchId }` | lobby |
 | `player_joined` | `{ playerId, displayName }` | lobby |
 | `placement_started` | `{ boardSize, timeLimit, shipDefs }` | placing |
 | `player_ready` | `{ playerId }` | placing |
-| `combat_started` | `{ turnOrder, activePlayerId, turnTimeLimit }` | placing → combat |
+| `combat_started` | `{ turnOrder, activePlayerId, turnTimeLimit, turnEndsAt }` | placing → combat |
+| `state_sync` | `PlayerView` | on rejoin |
 | `shot_result` | `{ x, y, playerId, results }` | combat |
 | `turn_change` | `{ activePlayerId, turnNumber, turnEndsAt }` | combat |
 | `ship_sunk` | `{ ownerId, ship }` | combat |
 | `player_eliminated` | `{ playerId, ships }` | combat |
 | `player_disconnected` | `{ playerId, reconnectTimeout }` | any |
 | `player_reconnected` | `{ playerId }` | any |
-| `game_over` | `{ winner, rankings, stats }` | combat → finished |
-| `rematch_vote` | `{ playerId, accept, votesFor, votesAgainst, votesRemaining }` | finished |
-| `rematch_countdown` | `{ timeout }` | finished |
-| `rematch_starting` | `{ matchId }` | finished → placing |
-| `rematch_cancelled` | `{}` | finished |
+| `match_expired` | `{ matchId }` | on failed rejoin |
+| `game_over` | `{ winner, rankings }` | combat → finished |
+| `rematch_vote` *(deferred)* | `{ playerId, accept, votesFor, votesAgainst, votesRemaining }` | finished |
+| `rematch_countdown` *(deferred)* | `{ timeout }` | finished |
+| `rematch_starting` *(deferred)* | `{ matchId }` | finished → placing |
+| `rematch_cancelled` *(deferred)* | `{}` | finished |
 | `time_sync_response` | `{ clientTime, serverTime }` | any |
 | `error` | `{ code, message }` | any |
 
@@ -342,5 +343,5 @@ interface PublicPlayerInfo {
 | Player fires at cell with own sunk ship | Legal shot. Same as above — self ships are ignored for hit detection. |
 | All remaining players disconnect simultaneously | Match is abandoned after all reconnect windows expire. No winner. |
 | Player tries to rejoin after elimination | Rejected. They can spectate (future feature) or return to lobby. |
-| Room creator disconnects before starting | Room stays open. Any remaining player becomes the new "host" who can start. |
+| Room creator disconnects before starting | Room stays open. Host role is not reassigned — the creator must reconnect to start the game. |
 | Only 1 player in room and they start | Rejected. Minimum 2 players required. |

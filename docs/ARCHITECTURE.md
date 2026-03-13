@@ -44,27 +44,49 @@ The repo is a pnpm monorepo with three packages:
 ```
 battleship-royale/
 ├── pnpm-workspace.yaml
+├── package.json              # root — workspace scripts (dev, build, test, lint)
 ├── packages/
-│   ├── shared/          # TypeScript types, constants, validation schemas
+│   ├── shared/               # @battleship/shared — types + constants
 │   │   ├── src/
-│   │   │   ├── types/   # MatchState, Ship, Shot, PlayerView, GameError, etc.
-│   │   │   ├── constants/  # ship definitions, board sizes, default settings
-│   │   │   └── index.ts
-│   │   ├── package.json    # "name": "@battleship/shared"
+│   │   │   ├── types.ts      # MatchState, PlayerState, Ship, Shot, PlayerView, GameError, etc.
+│   │   │   ├── constants.ts  # SHIP_DEFINITIONS, BOARD_SIZE, timer defaults
+│   │   │   └── index.ts      # re-exports
+│   │   ├── package.json
 │   │   └── tsconfig.json
-│   ├── server/          # Node.js + Socket.IO game server
+│   ├── server/               # @battleship/server — Node.js + Socket.IO
 │   │   ├── src/
-│   │   ├── package.json    # depends on @battleship/shared
+│   │   │   ├── index.ts          # HTTP server, Socket.IO setup, /health endpoint
+│   │   │   ├── connection.ts     # session middleware, token handshake, stale cleanup
+│   │   │   ├── match-manager.ts  # room lifecycle, invite codes, match cleanup
+│   │   │   ├── state-manager.ts  # in-memory match store, getPlayerView()
+│   │   │   ├── handlers.ts       # socket event handlers (all game actions)
+│   │   │   ├── timers.ts         # turn + placement timer management
+│   │   │   └── engine/
+│   │   │       ├── game-engine.ts              # pure game logic functions
+│   │   │       └── __tests__/game-engine.test.ts
+│   │   ├── Dockerfile
+│   │   ├── package.json
 │   │   └── tsconfig.json
-│   └── client/          # Vite + React frontend
+│   └── client/               # @battleship/client — Vite + React
 │       ├── src/
-│       ├── package.json    # depends on @battleship/shared
+│       │   ├── App.tsx           # phase-based routing (lobby/placing/combat/finished)
+│       │   ├── socket.ts         # Socket.IO connection + event wiring
+│       │   ├── store.ts          # Zustand state store
+│       │   ├── session-storage.ts
+│       │   ├── time-sync.ts      # server clock offset estimation
+│       │   ├── screens/          # LobbyScreen, PlacementScreen, CombatScreen, GameOverScreen
+│       │   ├── components/       # Board, Cell, ShipTray, PlayerList, Timer
+│       │   └── hooks/            # useTimer, useKeyboardShortcut
+│       ├── Dockerfile
+│       ├── nginx.conf            # production proxy + static serving config
+│       ├── package.json
 │       └── tsconfig.json
-├── package.json         # root — scripts, devDependencies
-└── docker-compose.yml
+├── docker-compose.yml
+├── .dockerignore
+└── docs/
 ```
 
-`@battleship/shared` is referenced via pnpm's `workspace:*` protocol. Type changes propagate instantly — no build step needed during development (TypeScript project references handle it). For production builds, the shared package is compiled to JS and consumed as a regular dependency.
+`@battleship/shared` is referenced via pnpm's `workspace:*` protocol. The shared package points its `main` and `types` fields at raw `.ts` source, so the server and client resolve types directly through `moduleResolution: "bundler"` — no build step needed during development. The root `pnpm dev` script builds shared once at startup, then launches both server and client in watch mode.
 
 ### Client: Vite + React + TypeScript
 
@@ -76,11 +98,12 @@ battleship-royale/
 
 ### Infrastructure: Docker Compose
 
-Two containers:
-- **game-server**: Node.js process running the Socket.IO server
-- **client**: nginx serving the Vite production build
+Two services defined in `docker-compose.yml`:
 
-A third container (Redis) is described below for the scaling path but not included in the MVP.
+- **server**: Multi-stage build (`packages/server/Dockerfile`). Installs dependencies, builds shared + server with `tsc`, then uses `pnpm deploy --prod` to prune to production dependencies only. Runs as non-root (`USER node`). Exposes port 3001 internally with a `/health` endpoint healthcheck.
+- **client**: Multi-stage build (`packages/client/Dockerfile`). Installs dependencies, builds shared + client with Vite, then copies the static `dist/` output to an `nginx:alpine` image. The nginx config (`packages/client/nginx.conf`) serves static assets with immutable caching for hashed filenames, proxies `/socket.io/` to the server container (including WebSocket upgrades), and falls back to `index.html` for SPA routing.
+
+The client container waits for the server's healthcheck to pass before starting. A third container (Redis) is described below for the scaling path but not included in the MVP.
 
 ---
 
@@ -93,6 +116,8 @@ Handles WebSocket lifecycle. Responsibilities:
 - Players send a display name in the Socket.IO auth handshake (stored server-side, no auth needed)
 - Route incoming events to MatchManager
 - Handle disconnect/reconnect — start timers, restore sessions
+- Expose `/health` HTTP endpoint for load balancer readiness checks
+- Periodic cleanup of stale sessions (no socket, no match, older than 24h)
 
 **Why anonymous sessions?** Auth doesn't make the game work better — it just gates access. For a casual browser game, anonymous sessions with a display name are the right call. In production, we'd layer auth on top without changing the game logic.
 
@@ -107,40 +132,39 @@ const socket = io(url, {
   }
 });
 
-// Server — connection middleware
+// Server — session middleware
 io.use((socket, next) => {
   const token = socket.handshake.auth.token;
-  if (token) {
-    const session = sessionStore.validate(token);
-    if (!session) return next(new Error('AUTH_FAILED'));
+  const displayName = socket.handshake.auth.displayName || 'Anonymous';
+
+  if (token && sessions.has(token)) {
+    const session = sessions.get(token);
+    session.socketId = socket.id;
+    session.displayName = displayName;
+    session.lastActiveAt = Date.now();
     socket.data.session = session;
+    socket.data.token = token;
   } else {
-    socket.data.session = sessionStore.create();  // new UUID-based token
+    const newToken = uuidv4();
+    const session = { id: uuidv4(), displayName, socketId: socket.id, matchId: null, lastActiveAt: Date.now() };
+    sessions.set(newToken, session);
+    sessionsByPlayerId.set(session.id, { token: newToken, session });
+    socket.data.session = session;
+    socket.data.token = newToken;
   }
   next();
 });
 ```
 
-On first connect (no token), the server creates a session with a UUID v4 token and sends it back. The client stores it in `sessionStorage`. On reconnect, the client sends the token in the handshake. The server validates the token, re-associates the socket with the player's match, and sends the full `PlayerView` to rehydrate state.
+Sessions are stored in two in-memory Maps: `sessions` (token → Session) and `sessionsByPlayerId` (playerId → token+Session). The dual index lets the server look up a session either by token (on reconnect) or by playerId (when sending targeted events during gameplay). A 60-second sweep removes stale sessions that have no active socket and no match after 24 hours.
+
+On first connect (no token), the server creates a session with a UUID v4 token and emits `session { token, playerId, displayName }`. The client stores the token in `sessionStorage`. On reconnect, the client sends the token in the handshake plus `rejoin_match { matchId }`. The server rehydrates the session, re-joins the socket to the match room, and sends the full `PlayerView`.
 
 **Why not JWT?** For a single-server MVP, a plain UUID mapped to in-memory state is simpler — no signing, no verification, no expiry logic. JWT becomes worthwhile when we need multiple servers (stateless validation without shared session storage). Swapping to JWT later just means changing the `sessionStore` implementation; the Socket.IO auth handshake stays the same.
 
 ### MatchManager
 
-Owns match lifecycle. Two matchmaking modes:
-
-**Quick Match (Queue-based):**
-
-```mermaid
-flowchart TD
-    A["Player calls find_match"] --> B["Added to waiting queue"]
-    B --> C{"queue.length ≥ targetPlayers?"}
-    C -->|Yes| D["Dequeue players"]
-    D --> E["Create MatchState"]
-    E --> F["Join all players to Socket.IO room (matchId)"]
-    F --> G["Emit match_found to room"]
-    G --> H["Start placement phase"]
-```
+Owns match lifecycle. The MVP supports private room matchmaking via invite codes. Quick match (queue-based) is described in the game design doc and designed to plug in later without structural changes.
 
 **Private Room (Code-based):**
 
@@ -158,21 +182,18 @@ flowchart TD
     J["Creator calls start_game<br/>(requires ≥ 2 players)"] --> K["Start placement phase"]
 ```
 
-**Why both modes?** Quick match is essential for the "jump in and play" experience. Room codes are essential for playing with specific people (the "playing with my wife" use case). Both are cheap to implement since they share the same MatchState — they just differ in how players are grouped.
-
-**Match cleanup:** Matches are removed from memory when they reach `finished` state and all players have either left or disconnected. A periodic sweep (every 60s) catches abandoned matches where all players disconnected without the match resolving.
+**Match cleanup:** Matches are removed from memory when they reach `finished` state and all players have either left or disconnected. A periodic sweep (every 60s) catches abandoned matches where all players disconnected without the match resolving. Timer handles are cleared via `clearMatchTimers()` to prevent dangling `setTimeout` callbacks.
 
 ### GameEngine
 
 Pure functions. No state, no side effects, no networking knowledge. Takes a state and an action, returns a new state or an error.
 
 ```typescript
-// Core interface
-validatePlacement(board: BoardConfig, ships: ShipPlacement[]): ValidationResult
-processShot(state: MatchState, playerId: string, x: number, y: number): ShotOutcome
+validatePlacement(boardSize: number, placements: ShipPlacement[]): Result<Ship[]>
+processShot(state: MatchState, playerId: string, x: number, y: number): Result<ShotOutcome>
 checkElimination(player: PlayerState): boolean
 checkGameOver(state: MatchState): GameOverResult | null
-autoPlaceShips(board: BoardConfig, existingShips: ShipPlacement[]): ShipPlacement[]
+autoPlaceShips(boardSize: number, existingPlacements: ShipPlacement[]): ShipPlacement[]
 ```
 
 **Why pure functions?** Testability. Every function can be unit tested with zero mocking — feed in a state, get a deterministic result. This is where the core game rules live, and keeping them isolated from networking and I/O means we can prove they're correct with simple tests.
@@ -186,24 +207,26 @@ autoPlaceShips(board: BoardConfig, existingShips: ShipPlacement[]): ShipPlacemen
 Holds all active match states in memory. Core responsibility: **never leak private information.**
 
 ```typescript
-class StateManager {
-  private matches: Map<string, MatchState>;
+const matches = new Map<string, MatchState>();
 
-  getPlayerView(matchId: string, playerId: string): PlayerView {
-    const match = this.matches.get(matchId);
-    return {
-      matchId: match.id,
-      phase: match.phase,
-      boardSize: match.boardSize,
-      myShips: match.players.get(playerId).ships,        // only YOUR ships
-      players: this.getPublicPlayerInfo(match),            // no ship positions
-      shots: match.shots,                                  // public record
-      sunkShips: this.getSunkShips(match),                 // revealed ships
-      activePlayerId: match.turnOrder[match.activeTurnIndex],
-      isMyTurn: match.turnOrder[match.activeTurnIndex] === playerId,
-      turnNumber: match.turnNumber,
-    };
-  }
+export function getPlayerView(matchId: string, playerId: string): PlayerView | null {
+  const match = matches.get(matchId);
+  if (!match) return null;
+  const player = match.players.get(playerId);
+  if (!player) return null;
+
+  return {
+    matchId: match.id,
+    phase: match.phase,
+    boardSize: match.boardSize,
+    myShips: player.ships,                           // only YOUR ships
+    players: [...match.players.values()].map(toPublicPlayerInfo),  // no ship positions
+    shots: match.shots,                              // public record
+    sunkShips: getSunkShips(match),                   // revealed ships only
+    activePlayerId: match.turnOrder[match.activeTurnIndex] ?? '',
+    isMyTurn: match.turnOrder[match.activeTurnIndex] === playerId,
+    turnNumber: match.turnNumber,
+  };
 }
 ```
 
@@ -220,11 +243,10 @@ class StateManager {
 ```mermaid
 flowchart TD
     subgraph Lobby["LOBBY"]
-        FM["find_match"]
         CR["create_room / join_room"]
     end
 
-    FM & CR --> MM["MatchManager groups players"]
+    CR --> MM["MatchManager groups players"]
 
     subgraph Placement["PLACEMENT"]
         PS["placement_started"]
@@ -323,20 +345,25 @@ Turn timers and placement timers are **server-authoritative**. The server owns a
 When a timed phase starts (placement, new turn), the server creates a `setTimeout` for the configured duration. If the player acts before the timer fires, the timeout is cleared. If the timer fires, the server executes the auto-action (auto-place remaining ships, or auto-fire a random valid cell). Timer handles are stored per-match and cleaned up on match end or player disconnection.
 
 ```typescript
-startTurnTimer(match: MatchState) {
-  const ms = match.settings.turnTimeLimit * 1000;
-  const turnEndsAt = Date.now() + ms;
+// timers.ts — timer handles stored per-match, separate from game logic
+export function setTurnTimer(matchId: string, timer: ReturnType<typeof setTimeout>): void;
+export function clearTurnTimer(matchId: string): void;
+export function setPlacementTimer(matchId: string, timer: ReturnType<typeof setTimeout>): void;
+export function clearPlacementTimer(matchId: string): void;
+export function clearMatchTimers(matchId: string): void;  // clears both
 
-  match.turnTimer = setTimeout(() => {
-    const cell = pickRandomValidCell(match, activePlayerId);
-    processShot(match, activePlayerId, cell.x, cell.y);
+// handlers.ts — creates and manages timers during gameplay
+function startTurnTimer(io: Server, matchId: string) {
+  clearTurnTimer(matchId);
+  const match = getMatch(matchId);
+  const ms = match.settings.turnTimeLimit * 1000;
+
+  const timer = setTimeout(() => {
+    // auto-fire a random valid cell on timeout
+    handleShotLogic(io, matchId, activePlayerId, randomX, randomY);
   }, ms);
 
-  broadcast(match.id, 'turn_change', {
-    activePlayerId,
-    turnNumber: match.turnNumber,
-    turnEndsAt,   // absolute server timestamp
-  });
+  setTurnTimer(matchId, timer);
 }
 ```
 
@@ -565,8 +592,7 @@ All client inputs are validated server-side:
 
 ### Session Security
 
-Anonymous sessions use UUIDv4 — not guessable. A player cannot impersonate another player's session to hijack their match position. In production, we'd add:
-- Session expiry (24 hours)
+Anonymous sessions use UUIDv4 — not guessable. A player cannot impersonate another player's session to hijack their match position. Sessions are automatically cleaned up after 24 hours of inactivity (no socket, no match). In production, we'd add:
 - IP binding (optional, can break on mobile networks)
 - Rate limiting on connection attempts
 
@@ -693,27 +719,23 @@ On shutdown signal, serialize all active match states to Redis. New server insta
 # Install dependencies (all packages)
 pnpm install
 
-# Start server in dev mode (watches for changes)
-pnpm --filter @battleship/server dev
-
-# Start client in dev mode (Vite HMR)
-pnpm --filter @battleship/client dev
+# Start both server and client (builds shared first, then runs both in parallel)
+pnpm dev
 ```
 
-Both run concurrently during development. The client dev server proxies WebSocket connections to the local game server. Shared type changes are picked up instantly via TypeScript project references — no rebuild needed.
+The root `dev` script builds `@battleship/shared` once, then launches the server (tsx watch mode) and client (Vite HMR) concurrently. The Vite dev server proxies `/socket.io` traffic to `http://localhost:3001`, so the client and server work together seamlessly on different ports.
 
 ### Production Build (Docker Compose)
 
 ```bash
-# Build and start both containers
 docker compose up --build
-
-# Containers:
-#   - game-server: Node.js process (port 3001)
-#   - client: nginx serving Vite build output (port 80)
 ```
 
-Docker Compose handles the build pipeline: each Dockerfile runs `pnpm install` and `pnpm build` for its package (including the shared dependency). The client container runs a multi-stage build — Vite build in a Node image, then copy the `dist/` output to an nginx image.
+This builds and starts two containers:
+- **server** (port 3001, internal) — Node.js game server with a `/health` healthcheck
+- **client** (port 80, exposed) — nginx serving the Vite build, proxying `/socket.io/` to the server
+
+Open [http://localhost](http://localhost) to play. Both Dockerfiles are multi-stage: a Node build stage runs `pnpm install` and `pnpm build` for shared + the target package, then the runtime stage copies only what's needed (compiled JS for the server, static `dist/` for the client into nginx).
 
 ### Scripts
 
@@ -738,7 +760,7 @@ The game design docs describe the full vision. The MVP is scoped to what fits th
 | Matchmaking | Private room (invite codes) | Quick match queue |
 | Core gameplay | Placement, combat, win detection | — |
 | Disconnection handling | 30s reconnect window | — |
-| Timers | Server-authoritative, client approximates | Time sync protocol (client offset estimation) |
+| Timers | Server-authoritative, client syncs via `time_sync` round-trip | — |
 | Rematch | — | Vote-based rematch system |
 | Spectator mode | — | Described in architecture, not built |
 | CDN | — | Strategy described, not configured |

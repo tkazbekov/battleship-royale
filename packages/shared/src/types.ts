@@ -69,6 +69,7 @@ export interface MatchState {
   createdAt: number;
   startedAt?: number;
   finishedAt?: number;
+  turnStartedAt?: number;
 }
 
 export interface PublicPlayerInfo {
@@ -97,6 +98,7 @@ export interface PlayerView {
   activePlayerId: string;
   isMyTurn: boolean;
   turnNumber: number;
+  turnEndsAt?: number;
 }
 
 export const ErrorCode = {

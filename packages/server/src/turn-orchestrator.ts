@@ -48,9 +48,10 @@ export function advanceTurn(io: TypedServer, matchId: string): void {
 
   match.activeTurnIndex = nextIndex;
   match.turnNumber++;
+  match.turnStartedAt = Date.now();
 
   const activePlayerId = match.turnOrder[match.activeTurnIndex];
-  const turnEndsAt = Date.now() + match.settings.turnTimeLimit * 1000;
+  const turnEndsAt = match.turnStartedAt + match.settings.turnTimeLimit * 1000;
 
   io.to(matchId).emit('turn_change', {
     activePlayerId,
@@ -135,9 +136,10 @@ export function transitionToCombat(io: TypedServer, matchId: string): void {
   match.phase = 'combat';
   match.turnNumber = 1;
   match.activeTurnIndex = 0;
+  match.turnStartedAt = Date.now();
 
   const activePlayerId = match.turnOrder[match.activeTurnIndex];
-  const turnEndsAt = Date.now() + match.settings.turnTimeLimit * 1000;
+  const turnEndsAt = match.turnStartedAt + match.settings.turnTimeLimit * 1000;
 
   io.to(matchId).emit('combat_started', {
     turnOrder: match.turnOrder,
@@ -216,7 +218,8 @@ export function handleShotLogic(
 
   const isHit = results.length > 0;
   if (isHit) {
-    const turnEndsAt = Date.now() + match.settings.turnTimeLimit * 1000;
+    match.turnStartedAt = Date.now();
+    const turnEndsAt = match.turnStartedAt + match.settings.turnTimeLimit * 1000;
     io.to(matchId).emit('turn_change', {
       activePlayerId: playerId,
       turnNumber: match.turnNumber,

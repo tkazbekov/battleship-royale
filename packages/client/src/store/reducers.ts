@@ -249,6 +249,7 @@ export function applyFullState(view: {
   activePlayerId: string;
   isMyTurn: boolean;
   turnNumber: number;
+  turnEndsAt?: number;
 }) {
   useGameStore.setState({
     matchId: view.matchId,
@@ -260,6 +261,7 @@ export function applyFullState(view: {
     sunkShips: view.sunkShips,
     activePlayerId: view.activePlayerId,
     turnNumber: view.turnNumber,
+    turnEndsAt: view.turnEndsAt ?? null,
   });
 }
 

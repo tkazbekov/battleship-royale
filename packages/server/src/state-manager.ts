@@ -56,6 +56,11 @@ export function getPlayerView(matchId: string, playerId: string): PlayerView | n
 
   const activePlayerId = match.turnOrder[match.activeTurnIndex] ?? '';
 
+  let turnEndsAt: number | undefined;
+  if (match.phase === 'combat' && match.turnStartedAt) {
+    turnEndsAt = match.turnStartedAt + match.settings.turnTimeLimit * 1000;
+  }
+
   return {
     matchId: match.id,
     phase: match.phase,
@@ -67,5 +72,6 @@ export function getPlayerView(matchId: string, playerId: string): PlayerView | n
     activePlayerId,
     isMyTurn: activePlayerId === playerId,
     turnNumber: match.turnNumber,
+    turnEndsAt,
   };
 }

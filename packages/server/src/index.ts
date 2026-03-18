@@ -7,7 +7,7 @@ import type {
   SocketData,
 } from '@battleship/shared';
 import { registerSessionMiddleware, handleConnection, cleanupStaleSessions } from './connection.js';
-import { registerHandlers } from './handlers.js';
+import { registerHandlers } from './handlers/index.js';
 import { cleanupAbandonedMatches } from './match-manager.js';
 
 const PORT = Number(process.env.PORT) || 3001;

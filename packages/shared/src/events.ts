@@ -36,6 +36,8 @@ export interface ServerToClientEvents {
     y: number;
     playerId: string;
     results: HitResult[];
+    turnNumber: number;
+    timestamp: number;
   }) => void;
   turn_change: (data: {
     activePlayerId: string;
@@ -59,10 +61,7 @@ export interface ServerToClientEvents {
 }
 
 export interface ClientToServerEvents {
-  create_room: (
-    data: unknown,
-    callback: (res: { inviteCode: string; matchId: string }) => void,
-  ) => void;
+  create_room: (data: { maxPlayers?: number }) => void;
   join_room: (
     data: { inviteCode: string },
     callback?: (res: { matchId: string }) => void,

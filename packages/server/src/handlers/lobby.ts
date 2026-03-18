@@ -12,7 +12,7 @@ import { emitError, requireMatch, requireNoMatch, clearStaleMatch } from '../val
 import { startPlacementTimer } from '../turn-orchestrator.js';
 
 export function registerLobbyHandlers(io: TypedServer, socket: TypedSocket, session: Session): void {
-  socket.on('create_room', (_, callback) => {
+  socket.on('create_room', () => {
     clearStaleMatch(session, socket);
     if (!requireNoMatch(session, socket)) return;
 
@@ -20,9 +20,7 @@ export function registerLobbyHandlers(io: TypedServer, socket: TypedSocket, sess
     session.matchId = match.id;
     socket.join(match.id);
 
-    const response = { inviteCode: match.settings.inviteCode!, matchId: match.id };
-    if (typeof callback === 'function') callback(response);
-    socket.emit('room_created', response);
+    socket.emit('room_created', { inviteCode: match.settings.inviteCode!, matchId: match.id });
   });
 
   socket.on('join_room', (data, callback) => {

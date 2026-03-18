@@ -187,7 +187,11 @@ export function handleShotLogic(
     timestamp: Date.now(),
   });
 
-  io.to(matchId).emit('shot_result', { x, y, playerId, results });
+  io.to(matchId).emit('shot_result', {
+    x, y, playerId, results,
+    turnNumber: match.turnNumber,
+    timestamp: Date.now(),
+  });
 
   for (const sunkResult of results.filter((r) => r.sunk)) {
     const target = match.players.get(sunkResult.targetPlayerId);

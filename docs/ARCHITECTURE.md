@@ -86,7 +86,7 @@ battleship-royale/
 └── docs/
 ```
 
-`@battleship/shared` is referenced via pnpm's `workspace:*` protocol. The shared package points its `main` and `types` fields at raw `.ts` source, so the server and client resolve types directly through `moduleResolution: "bundler"` — no build step needed during development. The root `pnpm dev` script builds shared once at startup, then launches both server and client in watch mode.
+`@battleship/shared` is referenced via pnpm's `workspace:*` protocol. The shared package points its `main` and `types` fields at compiled output (`./dist/index.js` and `./dist/index.d.ts`), so it requires a build step before the server and client can resolve its exports. The root `pnpm dev` script builds shared once at startup, then launches both server and client in watch mode.
 
 ### Client: Vite + React + TypeScript
 
@@ -388,7 +388,7 @@ NTP adds a lot of complexity (multiple round trips, statistical filtering, drift
 - **Event loop delay:** If `setTimeout` fires slightly late (typically <10ms under normal load), the delay is imperceptible.
 - **Late shot vs. auto-fire race:** If a player's shot arrives at the server milliseconds after the auto-fire timer triggers, the server processes whichever it handles first. In practice, the auto-fire wins and the late shot is rejected with `NOT_YOUR_TURN`. This is a deliberate "server wins" design — no ambiguity.
 - **Disconnected player:** Their turn timer is not started. The server immediately skips to the next player.
-- **Reconnecting during someone else's turn:** The client receives `turnEndsAt` in the full state resync and picks up the countdown mid-flight.
+- **Reconnecting during someone else's turn:** The client receives the full `PlayerView` via `state_sync`, which restores match state (phase, ships, shots, active player). Note: `turnEndsAt` is not currently included in `PlayerView`, so the reconnected client's turn timer will not display until the next `turn_change` event arrives. This is a known gap — see [ARCHITECTURE-REVIEW.md](./ARCHITECTURE-REVIEW.md#2-turnendsat-missing-from-playerviewstate-resync).
 
 ---
 
@@ -608,7 +608,7 @@ Defined in `@battleship/shared`:
 
 ```typescript
 interface GameError {
-  code: string;    // machine-readable, e.g. "NOT_YOUR_TURN"
+  code: ErrorCode; // machine-readable, e.g. "NOT_YOUR_TURN"
   message: string; // human-readable, e.g. "It's not your turn"
 }
 ```

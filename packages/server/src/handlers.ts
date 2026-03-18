@@ -1,4 +1,4 @@
-import type { ShipPlacement, GameOverResult, MatchState } from '@battleship/shared';
+import type { ShipPlacement, GameOverResult } from '@battleship/shared';
 import { SHIP_DEFINITIONS, ErrorCode } from '@battleship/shared';
 import { type Session, type TypedServer, type TypedSocket, getSessionByPlayerId } from './connection.js';
 import {
@@ -22,26 +22,7 @@ import {
   clearPlacementTimer,
   clearMatchTimers,
 } from './timers.js';
-
-function emitError(socket: TypedSocket, code: ErrorCode, message: string): void {
-  socket.emit('error', { code, message });
-}
-
-function requireMatch(session: Session, socket: TypedSocket): MatchState | null {
-  if (!session.matchId) {
-    emitError(socket, ErrorCode.NOT_IN_MATCH, 'You are not in a match');
-    return null;
-  }
-  return getMatch(session.matchId) ?? null;
-}
-
-function requireNoMatch(session: Session, socket: TypedSocket): boolean {
-  if (session.matchId) {
-    emitError(socket, ErrorCode.ALREADY_IN_MATCH, 'You are already in a match');
-    return false;
-  }
-  return true;
-}
+import { emitError, requireMatch, requireNoMatch, clearStaleMatch } from './validation.js';
 
 function finishMatch(io: TypedServer, matchId: string, result: GameOverResult): void {
   const match = getMatch(matchId);
@@ -252,20 +233,6 @@ function handleShotLogic(
     startTurnTimer(io, matchId);
   } else {
     advanceTurn(io, matchId);
-  }
-}
-
-function clearStaleMatch(session: Session, socket: TypedSocket): void {
-  if (!session.matchId) return;
-  const match = getMatch(session.matchId);
-  if (!match || match.phase === 'finished') {
-    session.matchId = null;
-    return;
-  }
-  if (match.phase === 'waiting') {
-    socket.leave(match.id);
-    removePlayer(match.id, session.id);
-    session.matchId = null;
   }
 }
 

@@ -1,7 +1,7 @@
 import type { ShipPlacement, GameOverResult } from '@battleship/shared';
 import type { TypedServer, TypedSocket } from './connection.js';
 import { getSessionByPlayerId } from './connection.js';
-import { getMatch, getPlayerView } from './state-manager.js';
+import { getMatch, getPlayerView, mutateMatch, mutatePlayer } from './state-manager.js';
 import {
   validatePlacement,
   processShot,
@@ -17,10 +17,11 @@ import {
 import { emitError } from './validation.js';
 
 export function finishMatch(io: TypedServer, matchId: string, result: GameOverResult): void {
-  const match = getMatch(matchId);
+  const match = mutateMatch(matchId, (m) => {
+    m.phase = 'finished';
+    m.finishedAt = Date.now();
+  });
   if (!match) return;
-  match.phase = 'finished';
-  match.finishedAt = Date.now();
   clearMatchTimers(matchId);
   io.to(matchId).emit('game_over', {
     winner: result.winnerId,
@@ -46,12 +47,14 @@ export function advanceTurn(io: TypedServer, matchId: string): void {
 
   if (!found) return;
 
-  match.activeTurnIndex = nextIndex;
-  match.turnNumber++;
-  match.turnStartedAt = Date.now();
+  mutateMatch(matchId, (m) => {
+    m.activeTurnIndex = nextIndex;
+    m.turnNumber++;
+    m.turnStartedAt = Date.now();
+  });
 
   const activePlayerId = match.turnOrder[match.activeTurnIndex];
-  const turnEndsAt = match.turnStartedAt + match.settings.turnTimeLimit * 1000;
+  const turnEndsAt = match.turnStartedAt! + match.settings.turnTimeLimit * 1000;
 
   io.to(matchId).emit('turn_change', {
     activePlayerId,
@@ -116,8 +119,10 @@ export function startPlacementTimer(io: TypedServer, matchId: string): void {
         const placements = autoPlaceShips(current.boardSize, existing);
         const result = validatePlacement(current.boardSize, placements);
         if (result.ok) {
-          player.ships = result.data;
-          player.placementReady = true;
+          mutatePlayer(matchId, playerId, (p) => {
+            p.ships = result.data;
+            p.placementReady = true;
+          });
           io.to(matchId).emit('player_ready', { playerId });
         }
       }
@@ -130,16 +135,16 @@ export function startPlacementTimer(io: TypedServer, matchId: string): void {
 }
 
 export function transitionToCombat(io: TypedServer, matchId: string): void {
-  const match = getMatch(matchId);
+  const match = mutateMatch(matchId, (m) => {
+    m.phase = 'combat';
+    m.turnNumber = 1;
+    m.activeTurnIndex = 0;
+    m.turnStartedAt = Date.now();
+  });
   if (!match) return;
 
-  match.phase = 'combat';
-  match.turnNumber = 1;
-  match.activeTurnIndex = 0;
-  match.turnStartedAt = Date.now();
-
   const activePlayerId = match.turnOrder[match.activeTurnIndex];
-  const turnEndsAt = match.turnStartedAt + match.settings.turnTimeLimit * 1000;
+  const turnEndsAt = match.turnStartedAt! + match.settings.turnTimeLimit * 1000;
 
   io.to(matchId).emit('combat_started', {
     turnOrder: match.turnOrder,
@@ -178,13 +183,15 @@ export function handleShotLogic(
 
   const { results, eliminatedPlayers } = result.data;
 
-  match.shots.push({
-    x,
-    y,
-    playerId,
-    results,
-    turnNumber: match.turnNumber,
-    timestamp: Date.now(),
+  mutateMatch(matchId, (m) => {
+    m.shots.push({
+      x,
+      y,
+      playerId,
+      results,
+      turnNumber: m.turnNumber,
+      timestamp: Date.now(),
+    });
   });
 
   io.to(matchId).emit('shot_result', {
@@ -222,8 +229,10 @@ export function handleShotLogic(
 
   const isHit = results.length > 0;
   if (isHit) {
-    match.turnStartedAt = Date.now();
-    const turnEndsAt = match.turnStartedAt + match.settings.turnTimeLimit * 1000;
+    mutateMatch(matchId, (m) => {
+      m.turnStartedAt = Date.now();
+    });
+    const turnEndsAt = match.turnStartedAt! + match.settings.turnTimeLimit * 1000;
     io.to(matchId).emit('turn_change', {
       activePlayerId: playerId,
       turnNumber: match.turnNumber,

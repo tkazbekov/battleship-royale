@@ -24,6 +24,26 @@ export function getMatchIds(): string[] {
   return [...matches.keys()];
 }
 
+export function mutateMatch(matchId: string, fn: (match: MatchState) => void): MatchState | undefined {
+  const match = matches.get(matchId);
+  if (!match) return undefined;
+  fn(match);
+  return match;
+}
+
+export function mutatePlayer(
+  matchId: string,
+  playerId: string,
+  fn: (player: PlayerState) => void,
+): PlayerState | undefined {
+  const match = matches.get(matchId);
+  if (!match) return undefined;
+  const player = match.players.get(playerId);
+  if (!player) return undefined;
+  fn(player);
+  return player;
+}
+
 export function toPublicPlayerInfo(p: PlayerState): PublicPlayerInfo {
   return {
     id: p.id,

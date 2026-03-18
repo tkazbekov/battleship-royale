@@ -3,6 +3,7 @@ import type { Session, TypedServer, TypedSocket } from '../connection.js';
 import { validatePlacement } from '../engine/game-engine.js';
 import { clearPlacementTimer } from '../timers.js';
 import { emitError, requireMatch } from '../validation.js';
+import { mutatePlayer } from '../state-manager.js';
 import { transitionToCombat } from '../turn-orchestrator.js';
 
 export function registerPlacementHandlers(io: TypedServer, socket: TypedSocket, session: Session): void {
@@ -29,8 +30,10 @@ export function registerPlacementHandlers(io: TypedServer, socket: TypedSocket, 
       return;
     }
 
-    player.ships = result.data;
-    player.placementReady = true;
+    mutatePlayer(match.id, session.id, (p) => {
+      p.ships = result.data;
+      p.placementReady = true;
+    });
 
     io.to(match.id).emit('player_ready', { playerId: session.id });
 

@@ -8,7 +8,7 @@ import {
   RECONNECT_TIMEOUT,
   ErrorCode,
 } from '@battleship/shared';
-import { getMatch, setMatch, deleteMatch, getMatchIds } from './state-manager.js';
+import { getMatch, setMatch, deleteMatch, getMatchIds, mutateMatch } from './state-manager.js';
 import { clearMatchTimers } from './timers.js';
 
 function generateInviteCode(): string {
@@ -98,7 +98,9 @@ export function joinRoom(
   if (match.players.size >= match.settings.maxPlayers) return { ok: false, error: { code: ErrorCode.ROOM_FULL, message: 'Room is full' } };
   if (match.players.has(playerId)) return { ok: true, data: match };
 
-  match.players.set(playerId, createDefaultPlayer(playerId, displayName));
+  mutateMatch(matchId, (m) => {
+    m.players.set(playerId, createDefaultPlayer(playerId, displayName));
+  });
   return { ok: true, data: match };
 }
 
@@ -114,19 +116,20 @@ export function startGame(
   if (playerIds[0] !== requesterId) return { ok: false, error: { code: ErrorCode.NOT_HOST, message: 'Only the host can start the game' } };
   if (match.players.size < 2) return { ok: false, error: { code: ErrorCode.NOT_ENOUGH_PLAYERS, message: 'Need at least 2 players' } };
 
-  match.phase = 'placing';
-  match.startedAt = Date.now();
-
-  match.turnOrder = shuffle([...match.players.keys()]);
+  mutateMatch(matchId, (m) => {
+    m.phase = 'placing';
+    m.startedAt = Date.now();
+    m.turnOrder = shuffle([...m.players.keys()]);
+  });
 
   return { ok: true, data: match };
 }
 
 export function removePlayer(matchId: string, playerId: string): void {
-  const match = getMatch(matchId);
+  const match = mutateMatch(matchId, (m) => {
+    m.players.delete(playerId);
+  });
   if (!match) return;
-
-  match.players.delete(playerId);
 
   if (match.players.size === 0) {
     cleanupMatch(matchId);

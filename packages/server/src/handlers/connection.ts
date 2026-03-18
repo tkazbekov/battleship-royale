@@ -1,6 +1,6 @@
 import { ErrorCode } from '@battleship/shared';
 import type { Session, TypedServer, TypedSocket } from '../connection.js';
-import { getMatch, getPlayerView } from '../state-manager.js';
+import { getMatch, getPlayerView, mutatePlayer } from '../state-manager.js';
 import { checkGameOver } from '../engine/game-engine.js';
 import { emitError } from '../validation.js';
 import { finishMatch, advanceTurn } from '../turn-orchestrator.js';
@@ -25,8 +25,10 @@ export function registerConnectionHandlers(io: TypedServer, socket: TypedSocket,
       return;
     }
 
-    player.connected = true;
-    player.disconnectedAt = undefined;
+    mutatePlayer(match.id, session.id, (p) => {
+      p.connected = true;
+      p.disconnectedAt = undefined;
+    });
     session.matchId = match.id;
     socket.join(match.id);
 
@@ -52,8 +54,10 @@ export function registerConnectionHandlers(io: TypedServer, socket: TypedSocket,
     const player = match.players.get(session.id);
     if (!player) return;
 
-    player.connected = false;
-    player.disconnectedAt = Date.now();
+    mutatePlayer(session.matchId!, session.id, (p) => {
+      p.connected = false;
+      p.disconnectedAt = Date.now();
+    });
     session.socketId = null;
     socket.leave(match.id);
 
@@ -70,7 +74,9 @@ export function registerConnectionHandlers(io: TypedServer, socket: TypedSocket,
       const p = current.players.get(session.id);
       if (!p || p.connected) return;
 
-      p.alive = false;
+      mutatePlayer(match.id, session.id, (pl) => {
+        pl.alive = false;
+      });
       io.to(match.id).emit('player_eliminated', {
         playerId: session.id,
         ships: p.ships,

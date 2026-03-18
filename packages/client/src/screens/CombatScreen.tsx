@@ -1,5 +1,5 @@
 import { useCallback, useMemo } from 'react';
-import { useGameStore } from '../store';
+import { useGameStore, selectIsMyTurn } from '../store';
 import { emitFireShot } from '../socket';
 import { useKeyboardShortcut } from '../hooks/useKeyboardShortcut';
 import { Board } from '../components/Board';
@@ -14,7 +14,7 @@ export function CombatScreen() {
   const shots = useGameStore((s) => s.shots);
   const sunkShips = useGameStore((s) => s.sunkShips);
   const activePlayerId = useGameStore((s) => s.activePlayerId);
-  const isMyTurn = useGameStore((s) => s.isMyTurn);
+  const isMyTurn = useGameStore(selectIsMyTurn);
   const myPlayerId = useGameStore((s) => s.myPlayerId);
   const turnNumber = useGameStore((s) => s.turnNumber);
   const turnEndsAt = useGameStore((s) => s.turnEndsAt);

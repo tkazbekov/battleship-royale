@@ -1,8 +1,6 @@
-import { create } from 'zustand';
 import type {
   MatchPhase,
   Ship,
-  ShipPlacement,
   Shot,
   PublicPlayerInfo,
   RevealedShip,
@@ -11,148 +9,9 @@ import type {
   GameError,
 } from '@battleship/shared';
 import { SHIP_DEFINITIONS } from '@battleship/shared';
-import { estimatedServerNow } from './time-sync';
-import { safeSessionRemove } from './session-storage';
-
-export type ViewMode = 'combat' | 'fleet';
-
-export interface GameState {
-  // Connection
-  connected: boolean;
-  displayName: string;
-  myPlayerId: string | null;
-
-  // Lobby
-  inviteCode: string | null;
-  isRoomCreator: boolean;
-  lobbyMode: 'idle' | 'creating' | 'joining' | 'waiting';
-
-  // Match (mirrors PlayerView)
-  matchId: string | null;
-  phase: MatchPhase | null;
-  boardSize: number;
-  myShips: Ship[];
-  players: PublicPlayerInfo[];
-  shots: Shot[];
-  sunkShips: RevealedShip[];
-  activePlayerId: string | null;
-  isMyTurn: boolean;
-  turnNumber: number;
-
-  // Timers (absolute server timestamps)
-  turnEndsAt: number | null;
-  placementEndsAt: number | null;
-
-  // Placement UI
-  selectedShipType: string | null;
-  orientation: 'horizontal' | 'vertical';
-  placedShips: ShipPlacement[];
-  placementReady: boolean;
-  readyPlayerIds: string[];
-  shipDefs: { type: string; size: number }[];
-
-  // Combat UI
-  viewMode: ViewMode;
-  lastShotResult: { x: number; y: number; results: HitResult[] } | null;
-
-  // Game over
-  gameOverResult: {
-    winnerId: string;
-    rankings: PlayerResult[];
-  } | null;
-
-  // Error display
-  error: string | null;
-
-  // Actions (UI-driven, emit via socket)
-  setDisplayName: (name: string) => void;
-  selectShip: (shipType: string | null) => void;
-  toggleOrientation: () => void;
-  setOrientation: (dir: 'horizontal' | 'vertical') => void;
-  addPlacedShip: (placement: ShipPlacement) => void;
-  removePlacedShip: (shipType: string) => void;
-  setPlacementReady: (ready: boolean) => void;
-  toggleViewMode: () => void;
-  clearError: () => void;
-  returnToLobby: () => void;
-}
-
-const initialGameState = {
-  connected: false,
-  displayName: '',
-  myPlayerId: null,
-  inviteCode: null,
-  isRoomCreator: false,
-  lobbyMode: 'idle' as const,
-  matchId: null,
-  phase: null,
-  boardSize: 10,
-  myShips: [],
-  players: [],
-  shots: [],
-  sunkShips: [],
-  activePlayerId: null,
-  isMyTurn: false,
-  turnNumber: 0,
-  turnEndsAt: null,
-  placementEndsAt: null,
-  selectedShipType: null,
-  orientation: 'horizontal' as const,
-  placedShips: [],
-  placementReady: false,
-  readyPlayerIds: [],
-  shipDefs: SHIP_DEFINITIONS,
-  viewMode: 'combat' as const,
-  lastShotResult: null,
-  gameOverResult: null,
-  error: null,
-};
-
-export const useGameStore = create<GameState>((set) => ({
-  ...initialGameState,
-
-  setDisplayName: (name) => set({ displayName: name }),
-
-  selectShip: (shipType) => set({ selectedShipType: shipType }),
-
-  toggleOrientation: () =>
-    set((s) => ({
-      orientation: s.orientation === 'horizontal' ? 'vertical' : 'horizontal',
-    })),
-
-  setOrientation: (dir) => set({ orientation: dir }),
-
-  addPlacedShip: (placement) =>
-    set((s) => ({
-      placedShips: [...s.placedShips.filter((p) => p.type !== placement.type), placement],
-      selectedShipType: null,
-    })),
-
-  removePlacedShip: (shipType) =>
-    set((s) => ({
-      placedShips: s.placedShips.filter((p) => p.type !== shipType),
-      selectedShipType: shipType,
-    })),
-
-  setPlacementReady: (ready) => set({ placementReady: ready }),
-
-  toggleViewMode: () =>
-    set((s) => ({
-      viewMode: s.viewMode === 'combat' ? 'fleet' : 'combat',
-    })),
-
-  clearError: () => set({ error: null }),
-
-  returnToLobby: () =>
-    set((s) => ({
-      ...initialGameState,
-      connected: s.connected,
-      displayName: s.displayName,
-      myPlayerId: s.myPlayerId,
-    })),
-}));
-
-// --- Helpers ---
+import { estimatedServerNow } from '../time-sync';
+import { safeSessionRemove } from '../session-storage';
+import { useGameStore, type GameState } from './state';
 
 function updatePlayer(
   players: PublicPlayerInfo[],
@@ -161,8 +20,6 @@ function updatePlayer(
 ): PublicPlayerInfo[] {
   return players.map((p) => (p.id === id ? { ...p, ...patch } : p));
 }
-
-// --- Internal actions called by socket event handlers ---
 
 export function applyRoomCreated(data: { inviteCode: string; matchId: string }) {
   const { myPlayerId, displayName } = useGameStore.getState();
@@ -256,15 +113,14 @@ export function applyCombatStarted(data: {
   turnTimeLimit: number;
   turnEndsAt?: number;
 }) {
-  useGameStore.setState((s) => ({
+  useGameStore.setState({
     phase: 'combat' as const,
     activePlayerId: data.activePlayerId,
-    isMyTurn: data.activePlayerId === s.myPlayerId,
     turnNumber: 1,
     turnEndsAt: data.turnEndsAt ?? null,
     viewMode: 'combat' as const,
     placementEndsAt: null,
-  }));
+  });
 }
 
 export function applyShotResult(data: {
@@ -323,12 +179,11 @@ export function applyTurnChange(data: {
   turnNumber: number;
   turnEndsAt: number;
 }) {
-  useGameStore.setState((s) => ({
+  useGameStore.setState({
     activePlayerId: data.activePlayerId,
-    isMyTurn: data.activePlayerId === s.myPlayerId,
     turnNumber: data.turnNumber,
     turnEndsAt: data.turnEndsAt,
-  }));
+  });
 }
 
 export function applyShipSunk(data: { ownerId: string; ship: Ship }) {
@@ -404,7 +259,6 @@ export function applyFullState(view: {
     shots: view.shots,
     sunkShips: view.sunkShips,
     activePlayerId: view.activePlayerId,
-    isMyTurn: view.isMyTurn,
     turnNumber: view.turnNumber,
   });
 }

@@ -1,5 +1,14 @@
-import { type Server, type Socket } from 'socket.io';
+import { type Server as IOServer, type Socket as IOSocket } from 'socket.io';
+import type {
+  ClientToServerEvents,
+  ServerToClientEvents,
+  InterServerEvents,
+  SocketData,
+} from '@battleship/shared';
 import { v4 as uuidv4 } from 'uuid';
+
+export type TypedServer = IOServer<ClientToServerEvents, ServerToClientEvents, InterServerEvents, SocketData>;
+export type TypedSocket = IOSocket<ClientToServerEvents, ServerToClientEvents, InterServerEvents, SocketData>;
 
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 
@@ -22,7 +31,7 @@ export function getSessionByPlayerId(playerId: string): Session | undefined {
   return sessionsByPlayerId.get(playerId)?.session;
 }
 
-export function registerSessionMiddleware(io: Server): void {
+export function registerSessionMiddleware(io: TypedServer): void {
   io.use((socket, next) => {
     const token = socket.handshake.auth.token as string | undefined;
     const displayName = (socket.handshake.auth.displayName as string) || 'Anonymous';
@@ -53,7 +62,7 @@ export function registerSessionMiddleware(io: Server): void {
   });
 }
 
-export function handleConnection(socket: Socket): void {
+export function handleConnection(socket: TypedSocket): void {
   const session = socket.data.session as Session;
   const token = socket.data.token as string;
 

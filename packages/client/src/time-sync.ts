@@ -13,11 +13,11 @@ export function estimatedServerNow(): number {
 }
 
 export function performTimeSync(
-  emit: (event: string, data: unknown) => void,
+  emit: (data: { t: number }) => void,
   onResponse: (handler: (data: { clientTime: number; serverTime: number }) => void) => void,
 ) {
   const t = Date.now();
-  emit('time_sync', { t });
+  emit({ t });
 
   onResponse((data) => {
     const rtt = Date.now() - data.clientTime;

@@ -1,5 +1,11 @@
 import { createServer } from 'node:http';
 import { Server } from 'socket.io';
+import type {
+  ClientToServerEvents,
+  ServerToClientEvents,
+  InterServerEvents,
+  SocketData,
+} from '@battleship/shared';
 import { registerSessionMiddleware, handleConnection, cleanupStaleSessions } from './connection.js';
 import { registerHandlers } from './handlers.js';
 import { cleanupAbandonedMatches } from './match-manager.js';
@@ -15,7 +21,7 @@ const httpServer = createServer((req, res) => {
   res.writeHead(404);
   res.end();
 });
-const io = new Server(httpServer, {
+const io = new Server<ClientToServerEvents, ServerToClientEvents, InterServerEvents, SocketData>(httpServer, {
   cors: {
     origin: process.env.CLIENT_ORIGIN || 'http://localhost:5173',
     methods: ['GET', 'POST'],

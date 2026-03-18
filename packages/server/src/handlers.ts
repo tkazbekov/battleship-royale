@@ -1,7 +1,6 @@
-import { type Server, type Socket } from 'socket.io';
 import type { ShipPlacement, GameOverResult, MatchState } from '@battleship/shared';
 import { SHIP_DEFINITIONS, ErrorCode } from '@battleship/shared';
-import { type Session, getSessionByPlayerId } from './connection.js';
+import { type Session, type TypedServer, type TypedSocket, getSessionByPlayerId } from './connection.js';
 import {
   createRoom,
   findMatchByInviteCode,
@@ -24,31 +23,11 @@ import {
   clearMatchTimers,
 } from './timers.js';
 
-function emitError(socket: Socket, code: ErrorCode, message: string): void {
+function emitError(socket: TypedSocket, code: ErrorCode, message: string): void {
   socket.emit('error', { code, message });
 }
 
-function isObject(v: unknown): v is Record<string, unknown> {
-  return typeof v === 'object' && v !== null;
-}
-
-function isJoinRoomPayload(d: unknown): d is { inviteCode: string } {
-  return isObject(d) && typeof d.inviteCode === 'string';
-}
-
-function isPlaceShipsPayload(d: unknown): d is { ships: ShipPlacement[] } {
-  return isObject(d) && Array.isArray(d.ships);
-}
-
-function isShotPayload(d: unknown): d is { x: number; y: number } {
-  return isObject(d) && typeof d.x === 'number' && typeof d.y === 'number';
-}
-
-function isRejoinPayload(d: unknown): d is { matchId: string } {
-  return isObject(d) && typeof d.matchId === 'string';
-}
-
-function requireMatch(session: Session, socket: Socket): MatchState | null {
+function requireMatch(session: Session, socket: TypedSocket): MatchState | null {
   if (!session.matchId) {
     emitError(socket, ErrorCode.NOT_IN_MATCH, 'You are not in a match');
     return null;
@@ -56,7 +35,7 @@ function requireMatch(session: Session, socket: Socket): MatchState | null {
   return getMatch(session.matchId) ?? null;
 }
 
-function requireNoMatch(session: Session, socket: Socket): boolean {
+function requireNoMatch(session: Session, socket: TypedSocket): boolean {
   if (session.matchId) {
     emitError(socket, ErrorCode.ALREADY_IN_MATCH, 'You are already in a match');
     return false;
@@ -64,7 +43,7 @@ function requireNoMatch(session: Session, socket: Socket): boolean {
   return true;
 }
 
-function finishMatch(io: Server, matchId: string, result: GameOverResult): void {
+function finishMatch(io: TypedServer, matchId: string, result: GameOverResult): void {
   const match = getMatch(matchId);
   if (!match) return;
   match.phase = 'finished';
@@ -76,7 +55,7 @@ function finishMatch(io: Server, matchId: string, result: GameOverResult): void 
   });
 }
 
-function advanceTurn(io: Server, matchId: string): void {
+function advanceTurn(io: TypedServer, matchId: string): void {
   const match = getMatch(matchId);
   if (!match || match.phase !== 'combat') return;
 
@@ -109,7 +88,7 @@ function advanceTurn(io: Server, matchId: string): void {
   startTurnTimer(io, matchId);
 }
 
-function startTurnTimer(io: Server, matchId: string): void {
+function startTurnTimer(io: TypedServer, matchId: string): void {
   clearTurnTimer(matchId);
 
   const match = getMatch(matchId);
@@ -141,7 +120,7 @@ function startTurnTimer(io: Server, matchId: string): void {
   setTurnTimer(matchId, timer);
 }
 
-function startPlacementTimer(io: Server, matchId: string): void {
+function startPlacementTimer(io: TypedServer, matchId: string): void {
   const match = getMatch(matchId);
   if (!match) return;
 
@@ -176,7 +155,7 @@ function startPlacementTimer(io: Server, matchId: string): void {
   setPlacementTimer(matchId, timer);
 }
 
-function transitionToCombat(io: Server, matchId: string): void {
+function transitionToCombat(io: TypedServer, matchId: string): void {
   const match = getMatch(matchId);
   if (!match) return;
 
@@ -206,12 +185,12 @@ function transitionToCombat(io: Server, matchId: string): void {
 }
 
 function handleShotLogic(
-  io: Server,
+  io: TypedServer,
   matchId: string,
   playerId: string,
   x: number,
   y: number,
-  errorSocket?: Socket,
+  errorSocket?: TypedSocket,
 ): void {
   const match = getMatch(matchId);
   if (!match) return;
@@ -276,7 +255,7 @@ function handleShotLogic(
   }
 }
 
-function clearStaleMatch(session: Session, socket: Socket): void {
+function clearStaleMatch(session: Session, socket: TypedSocket): void {
   if (!session.matchId) return;
   const match = getMatch(session.matchId);
   if (!match || match.phase === 'finished') {
@@ -290,7 +269,7 @@ function clearStaleMatch(session: Session, socket: Socket): void {
   }
 }
 
-export function registerHandlers(io: Server, socket: Socket): void {
+export function registerHandlers(io: TypedServer, socket: TypedSocket): void {
   const session = socket.data.session as Session;
 
   socket.on('create_room', (_, callback) => {
@@ -306,11 +285,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
     socket.emit('room_created', response);
   });
 
-  socket.on('join_room', (data: unknown, callback) => {
-    if (!isJoinRoomPayload(data)) {
-      emitError(socket, ErrorCode.INVALID_PAYLOAD, 'Malformed event payload');
-      return;
-    }
+  socket.on('join_room', (data, callback) => {
     clearStaleMatch(session, socket);
     if (!requireNoMatch(session, socket)) return;
 
@@ -366,11 +341,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
     startPlacementTimer(io, match.id);
   });
 
-  socket.on('place_ships', (data: unknown) => {
-    if (!isPlaceShipsPayload(data)) {
-      emitError(socket, ErrorCode.INVALID_PAYLOAD, 'Malformed event payload');
-      return;
-    }
+  socket.on('place_ships', (data) => {
     const match = requireMatch(session, socket);
     if (!match) return;
 
@@ -405,11 +376,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
     }
   });
 
-  socket.on('fire_shot', (data: unknown) => {
-    if (!isShotPayload(data)) {
-      emitError(socket, ErrorCode.INVALID_PAYLOAD, 'Malformed event payload');
-      return;
-    }
+  socket.on('fire_shot', (data) => {
     const match = requireMatch(session, socket);
     if (!match) return;
 
@@ -434,11 +401,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
     handleShotLogic(io, match.id, session.id, data.x, data.y, socket);
   });
 
-  socket.on('rejoin_match', (data: unknown) => {
-    if (!isRejoinPayload(data)) {
-      emitError(socket, ErrorCode.INVALID_PAYLOAD, 'Malformed event payload');
-      return;
-    }
+  socket.on('rejoin_match', (data) => {
     if (session.matchId && session.matchId !== data.matchId) {
       emitError(socket, ErrorCode.ALREADY_IN_MATCH, 'You are already in a different match');
       return;
@@ -477,7 +440,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
     session.matchId = null;
   });
 
-  socket.on('time_sync', (data: { t: number }) => {
+  socket.on('time_sync', (data) => {
     socket.emit('time_sync_response', {
       clientTime: data.t,
       serverTime: Date.now(),

@@ -2,7 +2,8 @@ import { useCallback, useMemo } from 'react';
 import { useGameStore, selectIsMyTurn } from '../store';
 import { emitFireShot } from '../socket';
 import { useKeyboardShortcut } from '../hooks/useKeyboardShortcut';
-import { Board } from '../components/Board';
+import { CombatBoard } from '../components/CombatBoard';
+import { FleetBoard } from '../components/FleetBoard';
 import { PlayerList } from '../components/PlayerList';
 import { Timer } from '../components/Timer';
 import './CombatScreen.css';
@@ -66,9 +67,8 @@ export function CombatScreen() {
         <div className="combat__board-area">
           {viewMode === 'combat' ? (
             <>
-              <Board
+              <CombatBoard
                 size={boardSize}
-                mode="combat"
                 shots={shots}
                 sunkShips={sunkShips}
                 myPlayerId={myPlayerId}
@@ -89,9 +89,8 @@ export function CombatScreen() {
           ) : (
             <>
               <h3 className="combat__view-label">Your Fleet</h3>
-              <Board
+              <FleetBoard
                 size={boardSize}
-                mode="fleet"
                 myShips={myShips}
                 shots={shots}
                 myPlayerId={myPlayerId}

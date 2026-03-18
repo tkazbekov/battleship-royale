@@ -4,7 +4,7 @@ import type { Cell as CellType, ShipPlacement, Ship } from '@battleship/shared';
 import { useGameStore } from '../store';
 import { emitPlaceShips } from '../socket';
 import { useKeyboardShortcut } from '../hooks/useKeyboardShortcut';
-import { Board } from '../components/Board';
+import { PlacementBoard } from '../components/PlacementBoard';
 import { ShipTray } from '../components/ShipTray';
 import { Timer } from '../components/Timer';
 import './PlacementScreen.css';
@@ -162,9 +162,8 @@ export function PlacementScreen() {
         <Timer endsAt={placementEndsAt} label="Time" warn={10} />
       </div>
       <div className="placement__body">
-        <Board
+        <PlacementBoard
           size={boardSize}
-          mode="placement"
           myShips={myShips}
           ghost={ghost}
           onCellClick={handleCellClick}

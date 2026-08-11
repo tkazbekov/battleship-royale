@@ -1,13 +1,15 @@
 import { useMemo } from 'react';
 import { TEAM_NAMES } from '@battleship/shared';
 import { useGameStore } from '../store';
-import { emitLeaveMatch } from '../socket';
+import { emitLeaveMatch, emitVoteRematch } from '../socket';
+import { Timer } from '../components/Timer';
 import './GameOverScreen.css';
 
 export function GameOverScreen() {
   const gameOverResult = useGameStore((s) => s.gameOverResult);
   const players = useGameStore((s) => s.players);
   const myPlayerId = useGameStore((s) => s.myPlayerId);
+  const rematch = useGameStore((s) => s.rematch);
 
   const winner = useMemo(() => {
     if (!gameOverResult) return null;
@@ -86,9 +88,42 @@ export function GameOverScreen() {
           </table>
         </div>
 
-        <button className="btn-primary" onClick={handleReturn}>
-          Return to Lobby
-        </button>
+        {rematch && !rematch.cancelled ? (
+          <div className="gameover__rematch">
+            {rematch.myVote === null ? (
+              <>
+                <p className="gameover__rematch-prompt">
+                  Rematch? <Timer endsAt={rematch.endsAt} label="" />
+                </p>
+                <div className="gameover__rematch-actions">
+                  <button className="btn-primary" onClick={() => emitVoteRematch(true)}>
+                    Run it back
+                  </button>
+                  <button className="btn-secondary" onClick={handleReturn}>
+                    Return to Lobby
+                  </button>
+                </div>
+              </>
+            ) : (
+              <p className="gameover__rematch-prompt">
+                {rematch.myVote ? 'Waiting for the others…' : 'Leaving after this one.'}
+              </p>
+            )}
+            <p className="lobby__hint">
+              {rematch.votesFor} in · {rematch.votesAgainst} out · {rematch.votesRemaining}{' '}
+              undecided
+            </p>
+          </div>
+        ) : (
+          <>
+            {rematch?.cancelled && (
+              <p className="lobby__hint">Not enough captains for a rematch.</p>
+            )}
+            <button className="btn-primary" onClick={handleReturn}>
+              Return to Lobby
+            </button>
+          </>
+        )}
       </div>
     </div>
   );

@@ -89,6 +89,16 @@ export interface MatchState {
   createdAt: number;
   startedAt?: number;
   finishedAt?: number;
+  /** Present only while a rematch vote is open. */
+  rematch?: RematchState;
+}
+
+export interface RematchState {
+  /** playerId -> accepted. Absent means they haven't answered yet. */
+  votes: Map<string, boolean>;
+  deadline: number;
+  /** True once the deadline was shortened by a majority of yes votes. */
+  hastened: boolean;
 }
 
 export interface PublicPlayerInfo {

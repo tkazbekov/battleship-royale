@@ -15,7 +15,7 @@ import type {
 } from '@battleship/shared';
 import { SHIP_DEFINITIONS, MAX_PLAYERS } from '@battleship/shared';
 import { estimatedServerNow } from './time-sync';
-import { safeSessionRemove } from './session-storage';
+import { safeSessionRemove, safeSessionSet } from './session-storage';
 
 export type ViewMode = 'combat' | 'fleet';
 
@@ -74,6 +74,16 @@ export interface GameState {
     rankings: PlayerResult[];
   } | null;
 
+  // Rematch (open only on the results screen)
+  rematch: {
+    endsAt: number | null;
+    myVote: boolean | null;
+    votesFor: number;
+    votesAgainst: number;
+    votesRemaining: number;
+    cancelled: boolean;
+  } | null;
+
   // Error display
   error: string | null;
 
@@ -126,6 +136,7 @@ const initialGameState = {
   viewMode: 'combat' as const,
   lastShotResult: null,
   gameOverResult: null,
+  rematch: null,
   error: null,
 };
 
@@ -458,10 +469,12 @@ export function applyGameOver(data: {
   winners?: string[];
   winnerTeamId?: TeamId;
   rankings: PlayerResult[];
+  rematchTimeout?: number;
 }) {
-  safeSessionRemove('matchId');
-  useGameStore.setState({
-    phase: 'finished',
+  // Keep matchId in session storage: the rematch vote is still open, so a
+  // refresh here should land back in the room rather than the lobby.
+  useGameStore.setState((s) => ({
+    phase: 'finished' as const,
     gameOverResult: {
       winnerId: data.winner,
       winners: data.winners ?? [data.winner],
@@ -469,6 +482,66 @@ export function applyGameOver(data: {
       rankings: data.rankings,
     },
     turnEndsAt: null,
+    rematch: data.rematchTimeout
+      ? {
+          endsAt: estimatedServerNow() + data.rematchTimeout * 1000,
+          myVote: null,
+          votesFor: 0,
+          votesAgainst: 0,
+          votesRemaining: s.players.length,
+          cancelled: false,
+        }
+      : null,
+  }));
+}
+
+export function applyRematchVote(data: {
+  playerId: string;
+  accept: boolean;
+  votesFor: number;
+  votesAgainst: number;
+  votesRemaining: number;
+}) {
+  useGameStore.setState((s) => ({
+    rematch: s.rematch && {
+      ...s.rematch,
+      votesFor: data.votesFor,
+      votesAgainst: data.votesAgainst,
+      votesRemaining: data.votesRemaining,
+      myVote: data.playerId === s.myPlayerId ? data.accept : s.rematch.myVote,
+    },
+  }));
+}
+
+export function applyRematchCountdown(data: { timeout: number }) {
+  useGameStore.setState((s) => ({
+    rematch: s.rematch && {
+      ...s.rematch,
+      endsAt: estimatedServerNow() + data.timeout * 1000,
+    },
+  }));
+}
+
+export function applyRematchCancelled() {
+  useGameStore.setState((s) => ({
+    rematch: s.rematch && { ...s.rematch, cancelled: true, endsAt: null },
+  }));
+}
+
+/** The room is restarting: clear the previous match's results and board. */
+export function applyRematchStarting(data: { matchId: string }) {
+  safeSessionSet('matchId', data.matchId);
+  useGameStore.setState({
+    gameOverResult: null,
+    rematch: null,
+    shots: [],
+    sunkShips: [],
+    myShips: [],
+    allyShips: [],
+    lastShotResult: null,
+    turnNumber: 0,
+    isSpectator: false,
+    isMyTurn: false,
   });
 }
 

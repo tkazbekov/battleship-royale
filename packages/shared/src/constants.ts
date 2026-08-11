@@ -33,4 +33,9 @@ export const PLACEMENT_TIME_LIMIT = 30;
 export const TURN_TIME_LIMIT = 15;
 export const RECONNECT_TIMEOUT = 30;
 
+/** Full window for everyone to answer a rematch prompt. */
+export const REMATCH_VOTE_TIMEOUT = 60;
+/** Shortened window once a majority has already said yes. */
+export const REMATCH_MAJORITY_TIMEOUT = 10;
+
 export const TOTAL_SHIP_CELLS = SHIP_DEFINITIONS.reduce((sum, s) => sum + s.size, 0);

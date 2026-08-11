@@ -103,3 +103,22 @@
 .gameover__card > button {
   margin: 0 24px 24px;
 }
+
+.gameover__rematch {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.gameover__rematch-prompt {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 1rem;
+}
+
+.gameover__rematch-actions {
+  display: flex;
+  gap: 10px;
+}

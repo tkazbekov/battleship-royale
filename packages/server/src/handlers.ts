@@ -7,7 +7,14 @@ import type {
   Shot,
   TeamId,
 } from '@battleship/shared';
-import { SHIP_DEFINITIONS, TEAM_IDS, ErrorCode } from '@battleship/shared';
+import {
+  SHIP_DEFINITIONS,
+  TEAM_IDS,
+  MIN_PLAYERS,
+  REMATCH_VOTE_TIMEOUT,
+  REMATCH_MAJORITY_TIMEOUT,
+  ErrorCode,
+} from '@battleship/shared';
 import { type Session, getSessionByPlayerId } from './connection.js';
 import {
   createRoom,
@@ -17,6 +24,7 @@ import {
   removePlayer,
   setPlayerTeam,
   autoBalanceTeams,
+  resetForRematch,
 } from './match-manager.js';
 import { getMatch, getPlayerView, toPublicPlayerInfo } from './state-manager.js';
 import {
@@ -30,6 +38,8 @@ import {
   clearTurnTimer,
   setPlacementTimer,
   clearPlacementTimer,
+  setRematchTimer,
+  clearRematchTimer,
   clearMatchTimers,
 } from './timers.js';
 
@@ -96,7 +106,23 @@ function finishMatch(io: Server, matchId: string, result: GameOverResult): void 
     winners: result.winners,
     winnerTeamId: result.winnerTeamId,
     rankings: result.rankings,
+    rematchTimeout: REMATCH_VOTE_TIMEOUT,
   });
+
+  openRematchVote(io, matchId);
+}
+
+/** Opens the post-match rematch prompt for everyone still in the room. */
+function openRematchVote(io: Server, matchId: string): void {
+  const match = getMatch(matchId);
+  if (!match) return;
+
+  match.rematch = {
+    votes: new Map(),
+    deadline: Date.now() + REMATCH_VOTE_TIMEOUT * 1000,
+    hastened: false,
+  };
+  scheduleRematchDeadline(io, matchId, REMATCH_VOTE_TIMEOUT);
 }
 
 /**
@@ -347,10 +373,86 @@ function leaveWaitingRoom(io: Server, socket: Socket, matchId: string, playerId:
   }
 }
 
+// --- Rematch ---
+
+function rematchTally(match: MatchState) {
+  const votes = match.rematch?.votes ?? new Map<string, boolean>();
+  const accepted = [...votes.entries()].filter(([, yes]) => yes).map(([id]) => id);
+  const declined = [...votes.entries()].filter(([, yes]) => !yes).length;
+  return {
+    accepted,
+    votesFor: accepted.length,
+    votesAgainst: declined,
+    votesRemaining: match.players.size - votes.size,
+  };
+}
+
+/**
+ * Starts the rematch if enough captains accepted, cancels it otherwise.
+ * Anyone who declined or never answered is dropped back to the lobby.
+ */
+function resolveRematch(io: Server, matchId: string): void {
+  const match = getMatch(matchId);
+  if (!match?.rematch) return;
+
+  clearRematchTimer(matchId);
+  const { accepted } = rematchTally(match);
+
+  if (accepted.length < MIN_PLAYERS) {
+    match.rematch = undefined;
+    io.to(matchId).emit('rematch_cancelled', {});
+    return;
+  }
+
+  // Tell the players who are not continuing before we drop them, otherwise
+  // they sit on the results screen with no idea the room moved on.
+  for (const [playerId] of match.players) {
+    if (accepted.includes(playerId)) continue;
+    const session = getSessionByPlayerId(playerId);
+    if (session) session.matchId = null;
+    if (session?.socketId) {
+      io.to(session.socketId).emit('rematch_cancelled', {});
+      io.sockets.sockets.get(session.socketId)?.leave(matchId);
+    }
+  }
+
+  resetForRematch(match, accepted);
+
+  io.to(matchId).emit('rematch_starting', { matchId });
+  io.to(matchId).emit('placement_started', {
+    boardSize: match.boardSize,
+    timeLimit: match.settings.placementTimeLimit,
+    shipDefs: SHIP_DEFINITIONS,
+  });
+  for (const [playerId] of match.players) {
+    syncPlayer(io, matchId, playerId);
+  }
+
+  startPlacementTimer(io, matchId);
+}
+
+function scheduleRematchDeadline(io: Server, matchId: string, seconds: number): void {
+  clearRematchTimer(matchId);
+  const match = getMatch(matchId);
+  if (!match?.rematch) return;
+
+  match.rematch.deadline = Date.now() + seconds * 1000;
+  setRematchTimer(
+    matchId,
+    setTimeout(() => resolveRematch(io, matchId), seconds * 1000),
+  );
+}
+
 function clearStaleMatch(io: Server, session: Session, socket: Socket): void {
   if (!session.matchId) return;
   const match = getMatch(session.matchId);
-  if (!match || match.phase === 'finished') {
+  if (!match) {
+    session.matchId = null;
+    return;
+  }
+  if (match.phase === 'finished') {
+    // Don't leave a ghost behind in an open rematch tally.
+    leaveWaitingRoom(io, socket, match.id, session.id);
     session.matchId = null;
     return;
   }
@@ -598,11 +700,72 @@ export function registerHandlers(io: Server, socket: Socket): void {
     io.to(match.id).emit('player_reconnected', { playerId: session.id });
   });
 
+  socket.on('vote_rematch', (data: unknown) => {
+    if (!isObject(data) || typeof data.accept !== 'boolean') {
+      emitError(socket, ErrorCode.INVALID_PAYLOAD, 'Malformed event payload');
+      return;
+    }
+    const match = requireMatch(session, socket);
+    if (!match) return;
+
+    if (match.phase !== 'finished' || !match.rematch) {
+      emitError(socket, ErrorCode.WRONG_PHASE, 'No rematch vote is open');
+      return;
+    }
+    if (!match.players.has(session.id)) {
+      emitError(socket, ErrorCode.NOT_IN_MATCH, 'You are not in this match');
+      return;
+    }
+    if (match.rematch.votes.has(session.id)) {
+      emitError(socket, ErrorCode.ALREADY_VOTED, 'You already voted');
+      return;
+    }
+
+    match.rematch.votes.set(session.id, data.accept);
+    const tally = rematchTally(match);
+
+    io.to(match.id).emit('rematch_vote', {
+      playerId: session.id,
+      accept: data.accept,
+      votesFor: tally.votesFor,
+      votesAgainst: tally.votesAgainst,
+      votesRemaining: tally.votesRemaining,
+    });
+
+    if (tally.votesRemaining === 0) {
+      resolveRematch(io, match.id);
+      return;
+    }
+
+    // Once most captains are in, stop making them wait on the stragglers.
+    const majority = Math.floor(match.players.size / 2) + 1;
+    if (!match.rematch.hastened && tally.votesFor >= majority) {
+      match.rematch.hastened = true;
+      scheduleRematchDeadline(io, match.id, REMATCH_MAJORITY_TIMEOUT);
+      io.to(match.id).emit('rematch_countdown', { timeout: REMATCH_MAJORITY_TIMEOUT });
+    }
+  });
+
   socket.on('leave_match', () => {
     if (!session.matchId) return;
 
-    leaveWaitingRoom(io, socket, session.matchId, session.id);
+    const matchId = session.matchId;
+    const hadOpenVote = getMatch(matchId)?.rematch !== undefined;
+
+    leaveWaitingRoom(io, socket, matchId, session.id);
     session.matchId = null;
+
+    // Walking away counts as declining the rematch, and may be the last
+    // answer everyone was waiting on.
+    if (hadOpenVote) {
+      const match = getMatch(matchId);
+      if (match?.rematch) {
+        match.rematch.votes.delete(session.id);
+        if (rematchTally(match).votesRemaining === 0) {
+          resolveRematch(io, matchId);
+        }
+      }
+    }
   });
 
   socket.on('time_sync', (data: { t: number }) => {

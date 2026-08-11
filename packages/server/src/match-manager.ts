@@ -242,6 +242,39 @@ export function reassignHostIfNeeded(match: MatchState): string | null {
   return next.id;
 }
 
+/**
+ * Rewinds a finished match to placement with the same roster, teams and
+ * settings. Reuses the match id so clients keep their existing session
+ * pointer and the invite code stays valid.
+ */
+export function resetForRematch(match: MatchState, participantIds: string[]): void {
+  const keep = new Set(participantIds);
+
+  for (const id of [...match.players.keys()]) {
+    if (!keep.has(id)) match.players.delete(id);
+  }
+
+  for (const player of match.players.values()) {
+    player.ships = [];
+    player.hits = 0;
+    player.misses = 0;
+    player.alive = true;
+    player.placementReady = false;
+  }
+
+  reassignHostIfNeeded(match);
+
+  match.phase = 'placing';
+  match.shots = [];
+  match.turnNumber = 0;
+  match.activeTurnIndex = 0;
+  match.startedAt = Date.now();
+  match.finishedAt = undefined;
+  match.rematch = undefined;
+  match.boardSize = boardSizeForPlayers(match.players.size);
+  match.turnOrder = buildTurnOrder([...match.players.values()], match.settings.mode);
+}
+
 export function removePlayer(matchId: string, playerId: string): string | null {
   const match = getMatch(matchId);
   if (!match) return null;

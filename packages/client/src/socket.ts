@@ -19,6 +19,10 @@ import {
   applyPlayerDisconnected,
   applyPlayerReconnected,
   applyGameOver,
+  applyRematchVote,
+  applyRematchCountdown,
+  applyRematchCancelled,
+  applyRematchStarting,
   applyFullState,
   applyError,
   setConnected,
@@ -151,6 +155,24 @@ export function connectSocket(displayName: string) {
     applyMatchAbandoned();
   });
 
+  // --- Rematch ---
+
+  socket.on('rematch_vote', (data) => {
+    applyRematchVote(data);
+  });
+
+  socket.on('rematch_countdown', (data) => {
+    applyRematchCountdown(data);
+  });
+
+  socket.on('rematch_cancelled', () => {
+    applyRematchCancelled();
+  });
+
+  socket.on('rematch_starting', (data) => {
+    applyRematchStarting(data);
+  });
+
   // --- Match expired (stale rejoin) ---
 
   socket.on('match_expired', () => {
@@ -215,6 +237,10 @@ export function emitPlaceShips(ships: ShipPlacement[]) {
 
 export function emitFireShot(x: number, y: number) {
   guardedEmit('fire_shot', { x, y });
+}
+
+export function emitVoteRematch(accept: boolean) {
+  guardedEmit('vote_rematch', { accept });
 }
 
 export function emitLeaveMatch() {

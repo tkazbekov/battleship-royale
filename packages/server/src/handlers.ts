@@ -306,9 +306,14 @@ function handleShotLogic(
 
   const result = processShot(match, playerId, x, y);
   if (!result.ok) {
+    // Deliberately leave the turn timer running. A rejected shot must not
+    // consume the turn — and clearing the timer here would hand the player
+    // unlimited time by hitting an already-taken cell.
     if (errorSocket) emitError(errorSocket, result.error.code, result.error.message);
     return;
   }
+
+  clearTurnTimer(matchId);
 
   const { results, eliminatedPlayers } = result.data;
 
@@ -798,7 +803,6 @@ export function registerHandlers(io: Server, socket: Socket): void {
       return;
     }
 
-    clearTurnTimer(match.id);
     handleShotLogic(io, match.id, session.id, data.x, data.y, socket);
   });
 

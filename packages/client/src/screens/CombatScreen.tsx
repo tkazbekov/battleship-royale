@@ -38,13 +38,15 @@ export function CombatScreen() {
     (x: number, y: number) => {
       if (!isMyTurn || viewMode !== 'combat') return;
       if (isSpectator) return;
+      // The team shares one shot map, so an ally's shot blocks this cell too.
+      const teamIds = new Set([myPlayerId, ...allyIds]);
       const alreadyFired = shots.some(
-        (s) => s.playerId === myPlayerId && s.x === x && s.y === y,
+        (s) => teamIds.has(s.playerId) && s.x === x && s.y === y,
       );
       if (alreadyFired) return;
       emitFireShot(x, y);
     },
-    [isMyTurn, viewMode, shots, myPlayerId, isSpectator],
+    [isMyTurn, viewMode, shots, myPlayerId, allyIds, isSpectator],
   );
 
   useKeyboardShortcut('Space', toggleViewMode);

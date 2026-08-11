@@ -2,8 +2,11 @@ import { useState } from 'react';
 import {
   MIN_PLAYERS,
   MAX_PLAYERS,
-  TEAM_IDS,
   TEAM_NAMES,
+  MIN_TEAMS,
+  MAX_TEAMS,
+  activeTeams,
+  type TeamId,
   MATCH_TIME_LIMIT_OPTIONS,
   boardSizeForPlayers,
   type MatchMode,
@@ -21,6 +24,11 @@ import {
 } from '../socket';
 import { PlayerList } from '../components/PlayerList';
 import './LobbyScreen.css';
+
+const TEAM_COUNT_OPTIONS = Array.from(
+  { length: MAX_TEAMS - MIN_TEAMS + 1 },
+  (_, i) => MIN_TEAMS + i,
+);
 
 export function LobbyScreen() {
   const displayName = useGameStore((s) => s.displayName);
@@ -40,16 +48,18 @@ export function LobbyScreen() {
   const [roomSize, setRoomSize] = useState(MAX_PLAYERS);
   const [mode, setMode] = useState<MatchMode>('ffa');
   const [timeLimit, setTimeLimit] = useState<number>(0);
+  const [teamCount, setTeamCount] = useState<number>(MIN_TEAMS);
 
   const matchMode = useGameStore((s) => s.mode);
+  const matchTeamCount = useGameStore((s) => s.teamCount);
   const myTeamId = useGameStore((s) => s.myTeamId);
   const search = useGameStore((s) => s.search);
 
-  const teamCounts = {
-    A: players.filter((p) => p.teamId === 'A').length,
-    B: players.filter((p) => p.teamId === 'B').length,
-  };
-  const teamsReady = teamCounts.A > 0 && teamCounts.B > 0;
+  // The fleets this match actually uses — not every fleet that exists.
+  const fleets = activeTeams(matchTeamCount);
+  const sizeOf = (t: TeamId) => players.filter((p) => p.teamId === t).length;
+  const emptyFleets = fleets.filter((t) => sizeOf(t) === 0);
+  const teamsReady = emptyFleets.length === 0;
   const canStart =
     players.length >= MIN_PLAYERS && (matchMode !== 'teams' || teamsReady);
 
@@ -61,7 +71,7 @@ export function LobbyScreen() {
   };
 
   const handleCreate = () => {
-    emitCreateRoom(roomSize, mode, timeLimit);
+    emitCreateRoom(roomSize, mode, timeLimit, teamCount);
   };
 
   const handleJoin = () => {
@@ -156,14 +166,14 @@ export function LobbyScreen() {
             <div className="lobby__teams">
               <span className="lobby__room-size-label">Pick your fleet</span>
               <div className="lobby__room-size-options">
-                {TEAM_IDS.map((t) => (
+                {fleets.map((t) => (
                   <button
                     key={t}
                     className={`lobby__team-btn lobby__team-btn--${t.toLowerCase()} ${myTeamId === t ? 'lobby__team-btn--active' : ''}`}
                     onClick={() => emitSetTeam(t)}
                     aria-pressed={myTeamId === t}
                   >
-                    {TEAM_NAMES[t]} ({teamCounts[t]})
+                    {TEAM_NAMES[t]} ({sizeOf(t)})
                   </button>
                 ))}
               </div>
@@ -183,7 +193,9 @@ export function LobbyScreen() {
               {players.length < MIN_PLAYERS
                 ? `Need ${MIN_PLAYERS - players.length} more player${MIN_PLAYERS - players.length === 1 ? '' : 's'}...`
                 : !teamsReady && matchMode === 'teams'
-                  ? 'Both fleets need a captain...'
+                  ? emptyFleets.length === 1
+                    ? `${TEAM_NAMES[emptyFleets[0]]} needs a captain...`
+                    : 'Every fleet needs a captain...'
                   : `Start Game (${players.length} players)`}
             </button>
           )}
@@ -218,6 +230,28 @@ export function LobbyScreen() {
             </button>
           </div>
         </div>
+        {mode === 'teams' && (
+          <div className="lobby__room-size">
+            <span className="lobby__room-size-label">Fleets</span>
+            <div className="lobby__room-size-options">
+              {TEAM_COUNT_OPTIONS.map((n) => (
+                <button
+                  key={n}
+                  className={`lobby__mode-btn ${teamCount === n ? 'lobby__size-btn--active' : ''}`}
+                  onClick={() => setTeamCount(n)}
+                  aria-pressed={teamCount === n}
+                >
+                  {n}
+                </button>
+              ))}
+            </div>
+            <span className="lobby__hint">
+              {roomSize >= teamCount
+                ? `${Array(teamCount).fill(Math.floor(roomSize / teamCount)).join('v')} at ${roomSize} players`
+                : `Needs at least ${teamCount} players`}
+            </span>
+          </div>
+        )}
         <div className="lobby__room-size">
           <span className="lobby__room-size-label">Room size</span>
           <div className="lobby__stepper">
@@ -268,7 +302,7 @@ export function LobbyScreen() {
         <div className="lobby__actions">
           <button
             className="btn-primary"
-            onClick={() => emitFindMatch(roomSize, mode)}
+            onClick={() => emitFindMatch(roomSize, mode, teamCount)}
           >
             Quick Match
           </button>

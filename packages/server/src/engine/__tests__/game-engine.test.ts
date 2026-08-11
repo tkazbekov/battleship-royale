@@ -46,6 +46,7 @@ function validPlacements(): ShipPlacement[] {
 
 const defaultSettings: MatchSettings = {
   mode: 'ffa',
+  teamCount: 2,
   maxPlayers: 2,
   placementTimeLimit: 30,
   turnTimeLimit: 15,
@@ -699,6 +700,108 @@ describe('buildTurnOrder', () => {
     const players = Array.from({ length: 5 }, (_, i) => makePlayer(`p${i}`, []));
     const order = buildTurnOrder(players, 'ffa');
     expect([...order].sort()).toEqual(players.map((p) => p.id).sort());
+  });
+
+  it('cycles three sides', () => {
+    const players = (['A', 'B', 'C', 'A', 'B', 'C'] as TeamId[]).map((t, i) =>
+      makePlayer(`${t}${i}`, [], { teamId: t }),
+    );
+    const order = buildTurnOrder(players, 'teams', noShuffle);
+    expect(sides(order, players)).toBe('ABCABC');
+  });
+
+  it('cycles four sides', () => {
+    const players = (['A', 'B', 'C', 'D', 'A', 'B', 'C', 'D'] as TeamId[]).map((t, i) =>
+      makePlayer(`${t}${i}`, [], { teamId: t }),
+    );
+    expect(sides(buildTurnOrder(players, 'teams', noShuffle), players)).toBe('ABCDABCD');
+  });
+
+  it('drops sides that ran out, keeping the rest cycling', () => {
+    // 3 / 2 / 1 across three fleets: once C and B are exhausted the remaining
+    // A players take the tail rather than the rotation stalling.
+    const players = [
+      makePlayer('a1', [], { teamId: 'A' }),
+      makePlayer('a2', [], { teamId: 'A' }),
+      makePlayer('a3', [], { teamId: 'A' }),
+      makePlayer('b1', [], { teamId: 'B' }),
+      makePlayer('b2', [], { teamId: 'B' }),
+      makePlayer('c1', [], { teamId: 'C' }),
+    ];
+    const order = buildTurnOrder(players, 'teams', noShuffle);
+    expect(order).toHaveLength(6);
+    expect(sides(order, players)).toBe('ABCABA');
+  });
+});
+
+describe('win conditions with more than two teams', () => {
+  function threeWay(overrides: Partial<PlayerState>[] = []) {
+    const teams: TeamId[] = ['A', 'B', 'C'];
+    return makeMatch(
+      teams.flatMap((t, i) =>
+        [0, 1].map((n) =>
+          makePlayer(`${t}${n}`, [makeShip('Patrol Boat', [[i * 2 + 1, n + 1], [i * 2 + 2, n + 1]])], {
+            teamId: t,
+            ...(overrides[i * 2 + n] ?? {}),
+          }),
+        ),
+      ),
+      { settings: { ...defaultSettings, mode: 'teams', teamCount: 3, maxPlayers: 6 } },
+    );
+  }
+
+  it('runs on while three sides survive', () => {
+    expect(checkGameOver(threeWay())).toBeNull();
+  });
+
+  it('runs on while two of three survive', () => {
+    // C wiped out, A and B still contesting.
+    const state = threeWay([{}, {}, {}, {}, { alive: false }, { alive: false }]);
+    expect(checkGameOver(state)).toBeNull();
+  });
+
+  it('ends when only one of three sides is left', () => {
+    const state = threeWay([
+      {},
+      {},
+      { alive: false },
+      { alive: false },
+      { alive: false },
+      { alive: false },
+    ]);
+
+    const result = checkGameOver(state)!;
+    expect(result.winnerTeamId).toBe('A');
+    expect(result.winners.sort()).toEqual(['A0', 'A1']);
+  });
+
+  it('scores every side on a time limit, not just two', () => {
+    const state = threeWay([
+      { hits: 1 },
+      { hits: 1 },
+      { hits: 9 },
+      { hits: 9 },
+      { hits: 4 },
+      { hits: 4 },
+    ]);
+
+    const result = resolveByTimeLimit(state)!;
+    expect(result.winnerTeamId).toBe('B');
+    expect(result.winners.sort()).toEqual(['B0', 'B1']);
+  });
+
+  it('does not damage a third party any differently from a second', () => {
+    // A fires at C: still an enemy, still takes the hit.
+    const state = threeWay();
+    state.turnOrder = ['A0', 'B0', 'C0', 'A1', 'B1', 'C1'];
+    state.activeTurnIndex = 0;
+
+    const result = processShot(state, 'A0', 5, 1);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.data.results).toHaveLength(1);
+      expect(result.data.results[0].targetPlayerId).toBe('C0');
+    }
   });
 });
 

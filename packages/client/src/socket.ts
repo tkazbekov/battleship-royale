@@ -233,16 +233,17 @@ export function emitCreateRoom(
   maxPlayers?: number,
   mode: MatchMode = 'ffa',
   matchTimeLimit = 0,
+  teamCount = 2,
 ) {
   setLobbyMode('creating');
-  if (!guardedEmit('create_room', { maxPlayers, mode, matchTimeLimit })) {
+  if (!guardedEmit('create_room', { maxPlayers, mode, matchTimeLimit, teamCount })) {
     setLobbyMode('idle');
   }
 }
 
-export function emitFindMatch(maxPlayers: number, mode: MatchMode) {
+export function emitFindMatch(maxPlayers: number, mode: MatchMode, teamCount = 2) {
   setLobbyMode('searching');
-  if (!guardedEmit('find_match', { maxPlayers, mode })) {
+  if (!guardedEmit('find_match', { maxPlayers, mode, teamCount })) {
     setLobbyMode('idle');
   }
 }
@@ -252,6 +253,7 @@ export function emitCancelMatchSearch() {
   guardedEmit('cancel_match_search', {
     mode: search?.mode,
     target: search?.target,
+    teamCount: search?.teamCount,
   });
 }
 

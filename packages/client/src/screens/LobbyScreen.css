@@ -204,3 +204,15 @@
   min-width: 2ch;
   text-align: center;
 }
+
+.lobby__team-btn--c.lobby__team-btn--active {
+  border-color: var(--team-c);
+  color: var(--team-c);
+  background: var(--team-c-dim);
+}
+
+.lobby__team-btn--d.lobby__team-btn--active {
+  border-color: var(--team-d);
+  color: var(--team-d);
+  background: var(--team-d-dim);
+}

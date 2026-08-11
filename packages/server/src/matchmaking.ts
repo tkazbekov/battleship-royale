@@ -15,15 +15,22 @@ export interface QueueEntry {
   playerId: string;
   displayName: string;
   mode: MatchMode;
+  /** Fleets in play; teams mode only. */
+  teamCount: number;
   target: number;
   queuedAt: number;
 }
 
-/** `mode:target` -> players waiting, oldest first. */
+/** `mode:target:teams` -> players waiting, oldest first. */
 const buckets = new Map<string, QueueEntry[]>();
 
-function bucketKey(mode: MatchMode, target: number): string {
-  return `${mode}:${target}`;
+/**
+ * Team count is part of the key, not just the mode and size: someone queuing
+ * for 4-player 2v2 must not be seated into a 4-player 4-way free-for-all-ish
+ * split. It's fixed at 0 for ffa, where it means nothing.
+ */
+function bucketKey(mode: MatchMode, target: number, teamCount: number): string {
+  return `${mode}:${target}:${mode === 'teams' ? teamCount : 0}`;
 }
 
 export function normalizeTarget(requested: unknown): number {
@@ -48,7 +55,7 @@ export function isQueued(playerId: string): boolean {
  * are still waiting.
  */
 export function enqueue(entry: QueueEntry): QueueEntry[] | null {
-  const key = bucketKey(entry.mode, entry.target);
+  const key = bucketKey(entry.mode, entry.target, entry.teamCount);
   const bucket = buckets.get(key) ?? [];
   bucket.push(entry);
 
@@ -77,13 +84,13 @@ export function dequeue(playerId: string): boolean {
 }
 
 /** How many players are waiting ahead of a full party in this bucket. */
-export function queueDepth(mode: MatchMode, target: number): number {
-  return buckets.get(bucketKey(mode, target))?.length ?? 0;
+export function queueDepth(mode: MatchMode, target: number, teamCount: number): number {
+  return buckets.get(bucketKey(mode, target, teamCount))?.length ?? 0;
 }
 
 /** Everyone currently waiting in the same bucket as this entry. */
-export function bucketPeers(mode: MatchMode, target: number): QueueEntry[] {
-  return [...(buckets.get(bucketKey(mode, target)) ?? [])];
+export function bucketPeers(mode: MatchMode, target: number, teamCount: number): QueueEntry[] {
+  return [...(buckets.get(bucketKey(mode, target, teamCount)) ?? [])];
 }
 
 /**

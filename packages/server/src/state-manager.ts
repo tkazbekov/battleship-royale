@@ -86,6 +86,7 @@ export function getPlayerView(matchId: string, playerId: string): PlayerView | n
     hostId: match.hostId,
     maxPlayers: match.settings.maxPlayers,
     mode: match.settings.mode,
+    teamCount: match.settings.teamCount,
     matchEndsAt: match.matchEndsAt ?? null,
     myTeamId: player.teamId,
     allyShips,

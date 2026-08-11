@@ -12,8 +12,10 @@ import {
   SHIP_DEFINITIONS,
   TEAM_IDS,
   MIN_PLAYERS,
+  MAX_PLAYERS,
   QUEUE_TIMEOUT,
   PLACEMENT_PREVIEW_INTERVAL,
+  normalizeTeamCount,
   RATE_LIMIT_NOTICE_MS,
   REMATCH_VOTE_TIMEOUT,
   REMATCH_MAJORITY_TIMEOUT,
@@ -613,9 +615,9 @@ function leaveWaitingRoom(io: Server, socket: Socket, matchId: string, playerId:
 }
 
 /** Tells everyone waiting in a bucket how full it now is. */
-function broadcastQueueDepth(io: Server, mode: MatchMode, target: number): void {
-  const waiting = queueDepth(mode, target);
-  for (const peer of bucketPeers(mode, target)) {
+function broadcastQueueDepth(io: Server, mode: MatchMode, target: number, teamCount: number): void {
+  const waiting = queueDepth(mode, target, teamCount);
+  for (const peer of bucketPeers(mode, target, teamCount)) {
     const session = getSessionByPlayerId(peer.playerId);
     if (session?.socketId) {
       io.to(session.socketId).emit('match_search_update', { waiting, target });
@@ -651,11 +653,14 @@ export function sweepMatchQueue(io: Server): void {
     }
   }
 
-  // Anyone still queued in a touched bucket needs a corrected count.
-  for (const mode of new Set(expired.map((e) => e.mode))) {
-    for (const target of new Set(expired.filter((e) => e.mode === mode).map((e) => e.target))) {
-      broadcastQueueDepth(io, mode, target);
-    }
+  // Anyone still queued in a touched bucket needs a corrected count. Dedupe on
+  // the full bucket identity — mode and size alone would miss team count.
+  const touched = new Map<string, QueueEntry>();
+  for (const e of expired) {
+    touched.set(`${e.mode}:${e.target}:${e.teamCount}`, e);
+  }
+  for (const e of touched.values()) {
+    broadcastQueueDepth(io, e.mode, e.target, e.teamCount);
   }
 }
 
@@ -671,6 +676,7 @@ function startQuickMatch(io: Server, party: QueueEntry[]): void {
   const match = createRoom(first.playerId, first.displayName, {
     maxPlayers: party.length,
     mode,
+    teamCount: first.teamCount,
   });
   match.settings.isPrivate = false;
 
@@ -730,6 +736,7 @@ function startQuickMatch(io: Server, party: QueueEntry[]): void {
       boardSize: match.boardSize,
       maxPlayers: match.settings.maxPlayers,
       mode: match.settings.mode,
+      teamCount: match.settings.teamCount,
       hostId: match.hostId,
     });
   }
@@ -908,6 +915,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
     const match = createRoom(session.id, session.displayName, {
       maxPlayers: isObject(data) ? (data.maxPlayers as number | undefined) : undefined,
       mode: isObject(data) ? (data.mode as MatchMode | undefined) : undefined,
+      teamCount: isObject(data) ? data.teamCount : undefined,
       matchTimeLimit: isObject(data) ? data.matchTimeLimit : undefined,
     });
     session.matchId = match.id;
@@ -926,6 +934,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
       matchId: match.id,
       maxPlayers: match.settings.maxPlayers,
       mode: match.settings.mode,
+      teamCount: match.settings.teamCount,
       players: [...match.players.values()].map(toPublicPlayerInfo),
     };
     if (typeof callback === 'function') callback(response);
@@ -964,6 +973,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
       boardSize: match.boardSize,
       maxPlayers: match.settings.maxPlayers,
       mode: match.settings.mode,
+      teamCount: match.settings.teamCount,
       hostId: match.hostId,
     });
 
@@ -1041,14 +1051,19 @@ export function registerHandlers(io: Server, socket: Socket): void {
 
     const mode: MatchMode =
       isObject(data) && data.mode === 'teams' ? 'teams' : 'ffa';
+    const teamCount = normalizeTeamCount(isObject(data) ? data.teamCount : undefined);
     let target = normalizeTarget(isObject(data) ? data.maxPlayers : undefined);
-    // Teams split down the middle, so an odd party would strand someone.
-    if (mode === 'teams' && target % 2 !== 0) target += 1;
+    // Teams split evenly, so round up to a whole number of sides — otherwise
+    // the last side is short and somebody is fighting outnumbered.
+    if (mode === 'teams' && target % teamCount !== 0) {
+      target = Math.min(MAX_PLAYERS, Math.ceil(target / teamCount) * teamCount);
+    }
 
     const party = enqueue({
       playerId: session.id,
       displayName: session.displayName,
       mode,
+      teamCount,
       target,
       queuedAt: Date.now(),
     });
@@ -1059,16 +1074,16 @@ export function registerHandlers(io: Server, socket: Socket): void {
         playerId: session.id,
         mode,
         target,
-        waiting: queueDepth(mode, target),
+        waiting: queueDepth(mode, target, teamCount),
       });
       socket.emit('match_search_started', {
         mode,
         target,
-        waiting: queueDepth(mode, target),
+        waiting: queueDepth(mode, target, teamCount),
       });
       // Everyone already waiting sees the count tick up, instead of the UI
       // sitting frozen on the number it had when they joined.
-      broadcastQueueDepth(io, mode, target);
+      broadcastQueueDepth(io, mode, target, teamCount);
       return;
     }
 
@@ -1080,7 +1095,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
       log().info({ event: 'queue_cancelled', playerId: session.id });
       socket.emit('match_search_cancelled', {});
       if (isObject(data) && typeof data.mode === 'string' && typeof data.target === 'number') {
-        broadcastQueueDepth(io, data.mode as MatchMode, data.target);
+        broadcastQueueDepth(io, data.mode as MatchMode, data.target, normalizeTeamCount(data.teamCount));
       }
     }
   });

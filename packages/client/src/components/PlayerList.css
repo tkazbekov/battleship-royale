@@ -118,3 +118,21 @@
 .player-list__item--team-b {
   border-left: 2px solid var(--team-b);
 }
+
+.player-list__team--c {
+  background: var(--team-c-dim);
+  color: var(--team-c);
+}
+
+.player-list__team--d {
+  background: var(--team-d-dim);
+  color: var(--team-d);
+}
+
+.player-list__item--team-c {
+  border-left: 2px solid var(--team-c);
+}
+
+.player-list__item--team-d {
+  border-left: 2px solid var(--team-d);
+}

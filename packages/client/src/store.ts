@@ -33,7 +33,7 @@ export interface GameState {
   maxPlayers: number;
   lobbyMode: 'idle' | 'creating' | 'joining' | 'waiting' | 'searching';
   /** Quick match search state, set while lobbyMode is 'searching'. */
-  search: { mode: MatchMode; target: number; waiting: number } | null;
+  search: { mode: MatchMode; target: number; waiting: number; teamCount?: number } | null;
 
   // Match (mirrors PlayerView)
   matchId: string | null;
@@ -49,6 +49,7 @@ export interface GameState {
   turnOrder: string[];
   isSpectator: boolean;
   mode: MatchMode;
+  teamCount: number;
   myTeamId: TeamId | undefined;
   allyShips: RevealedShip[];
   allyIds: string[];
@@ -134,6 +135,7 @@ const initialGameState = {
   turnOrder: [],
   isSpectator: false,
   mode: 'ffa' as MatchMode,
+  teamCount: 2,
   myTeamId: undefined as TeamId | undefined,
   allyShips: [] as RevealedShip[],
   allyIds: [] as string[],
@@ -226,6 +228,7 @@ export function applyRoomCreated(data: {
   matchId: string;
   maxPlayers: number;
   mode: MatchMode;
+  teamCount: number;
   players: PublicPlayerInfo[];
 }) {
   const { myPlayerId } = useGameStore.getState();
@@ -234,6 +237,7 @@ export function applyRoomCreated(data: {
     matchId: data.matchId,
     maxPlayers: data.maxPlayers,
     mode: data.mode,
+    teamCount: data.teamCount,
     hostId: myPlayerId,
     isRoomCreator: true,
     lobbyMode: 'waiting',
@@ -276,6 +280,7 @@ export function applyMatchFound(data: {
   boardSize: number;
   maxPlayers: number;
   mode: MatchMode;
+  teamCount: number;
   hostId: string;
 }) {
   useGameStore.setState((s) => ({
@@ -285,6 +290,7 @@ export function applyMatchFound(data: {
     boardSize: data.boardSize,
     maxPlayers: data.maxPlayers,
     mode: data.mode,
+    teamCount: data.teamCount,
     myTeamId: data.players.find((p) => p.id === s.myPlayerId)?.teamId,
     hostId: data.hostId,
     search: null,
@@ -634,6 +640,7 @@ export function applyFullState(view: PlayerView) {
     hostId: view.hostId,
     maxPlayers: view.maxPlayers,
     mode: view.mode,
+    teamCount: view.teamCount,
     matchEndsAt: view.matchEndsAt,
     myTeamId: view.myTeamId,
     allyShips: view.allyShips,

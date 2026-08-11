@@ -7,14 +7,30 @@ export type MatchPhase = 'waiting' | 'placing' | 'combat' | 'finished';
  */
 export type MatchMode = 'ffa' | 'teams';
 
-export type TeamId = 'A' | 'B';
+export type TeamId = 'A' | 'B' | 'C' | 'D';
 
-export const TEAM_IDS: TeamId[] = ['A', 'B'];
+/** Every team that exists. A match uses the first `teamCount` of them. */
+export const TEAM_IDS: TeamId[] = ['A', 'B', 'C', 'D'];
+
+export const MIN_TEAMS = 2;
+export const MAX_TEAMS = 4;
 
 export const TEAM_NAMES: Record<TeamId, string> = {
   A: 'Red Fleet',
   B: 'Blue Fleet',
+  C: 'Green Fleet',
+  D: 'Gold Fleet',
 };
+
+/** The teams in play for a match, in order. */
+export function activeTeams(teamCount: number): TeamId[] {
+  return TEAM_IDS.slice(0, Math.min(Math.max(teamCount, MIN_TEAMS), MAX_TEAMS));
+}
+
+export function normalizeTeamCount(requested: unknown): number {
+  if (typeof requested !== 'number' || !Number.isFinite(requested)) return MIN_TEAMS;
+  return Math.min(MAX_TEAMS, Math.max(MIN_TEAMS, Math.floor(requested)));
+}
 
 export interface Cell {
   x: number;
@@ -52,6 +68,8 @@ export interface Shot {
 
 export interface MatchSettings {
   mode: MatchMode;
+  /** How many fleets are in play. Teams mode only; 2–4. */
+  teamCount: number;
   maxPlayers: number;
   placementTimeLimit: number;
   turnTimeLimit: number;
@@ -133,6 +151,7 @@ export interface PlayerView {
   hostId: string;
   maxPlayers: number;
   mode: MatchMode;
+  teamCount: number;
   /** Absolute match deadline, or null when the match is uncapped. */
   matchEndsAt: number | null;
   myTeamId?: TeamId;

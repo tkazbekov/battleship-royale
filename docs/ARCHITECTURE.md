@@ -535,7 +535,7 @@ Prometheus + Grafana. Metrics: connection count (gauge), match creation rate, ma
 | Persistence | A restart loses live matches |
 | Auth / profiles | Anonymous sessions only, so no history or skill rating |
 | Connection flooding | Limiting is per socket, so opening many connections multiplies the budget. Needs per-IP limits and a trustworthy client address |
-| Real-device testing | The touch flow is covered by component tests in jsdom, but has never run on actual hardware — nothing verifies that a ~22px cell is comfortable under a thumb, or that layout holds on a real notched phone |
+| Real-device testing | Verified in component tests and Chrome device emulation, never on hardware. Emulation can't answer whether a ~22px cell at 15×15 is comfortable under a thumb, or whether safe-area insets land correctly on a notched phone |
 | Multi-team | Two fleets only; no 2v2v2 |
 | Open spectating | Only eliminated players can watch; no spectate-from-a-link |
 | Drain mode | Deploys kill live matches |

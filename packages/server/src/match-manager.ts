@@ -198,6 +198,16 @@ export interface CreateRoomOptions {
   matchTimeLimit?: unknown;
 }
 
+/**
+ * The grace period a dropped player gets, in seconds. Env-tunable for the same
+ * reason bot pacing is: 30s is right for a person fumbling with wifi, and pure
+ * dead time for a harness asserting on what happens when it runs out.
+ */
+function reconnectTimeout(): number {
+  const parsed = Number(process.env.RECONNECT_TIMEOUT_SEC);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : RECONNECT_TIMEOUT;
+}
+
 export function createRoom(
   playerId: string,
   displayName: string,
@@ -219,7 +229,7 @@ export function createRoom(
     placementTimeLimit: PLACEMENT_TIME_LIMIT,
     turnTimeLimit: TURN_TIME_LIMIT,
     matchTimeLimit: normalizeMatchTimeLimit(options.matchTimeLimit),
-    reconnectTimeout: RECONNECT_TIMEOUT,
+    reconnectTimeout: reconnectTimeout(),
     isPrivate: true,
     inviteCode: code,
   };

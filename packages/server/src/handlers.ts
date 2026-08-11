@@ -295,13 +295,18 @@ function scheduleBotTurn(io: Server, matchId: string, botId: string): void {
       // The turn may have moved on — a match clock expiring, say.
       if (current.turnOrder[current.activeTurnIndex] !== botId) return;
 
-      const target = chooseShot(current, botId, bot.botSkill ?? 'veteran');
+      // A tournament dropout can reconnect between the timer being set and it
+      // firing, and taking the wheel back must not still cost them the shot.
+      const self = current.players.get(botId);
+      if (!self?.isBot) return;
+
+      const target = chooseShot(current, botId, self.botSkill ?? 'veteran');
       if (!target) return;
 
       matchLog(matchId).debug({
         event: 'bot_fired',
         playerId: botId,
-        skill: bot.botSkill,
+        skill: self.botSkill,
         ...target,
       });
       handleShotLogic(io, matchId, botId, target.x, target.y);
@@ -543,11 +548,14 @@ function openRematchVote(io: Server, matchId: string): void {
 }
 
 /**
- * Finds the next player who should act, preferring someone alive and
- * connected. If every survivor is currently disconnected we still hand the
- * turn to one of them rather than stalling: their turn timer runs and
- * auto-fire keeps the match moving until they reconnect or their reconnect
- * window expires.
+ * Finds the next player who should act, preferring someone alive and able to
+ * act — connected, or a bot, which needs no socket. That second case is what a
+ * tournament dropout becomes: their fleet is being played, so skipping it
+ * would leave the takeover unable to ever take a turn.
+ *
+ * If every survivor is currently disconnected we still hand the turn to one of
+ * them rather than stalling: their turn timer runs and auto-fire keeps the
+ * match moving until they reconnect or their reconnect window expires.
  */
 function findNextTurnIndex(match: MatchState): number | null {
   const len = match.turnOrder.length;
@@ -557,7 +565,7 @@ function findNextTurnIndex(match: MatchState): number | null {
     const index = (match.activeTurnIndex + i) % len;
     const candidate = match.players.get(match.turnOrder[index]);
     if (!candidate?.alive) continue;
-    if (candidate.connected) return index;
+    if (candidate.connected || candidate.isBot) return index;
     if (firstAlive === null) firstAlive = index;
   }
 

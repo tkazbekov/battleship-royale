@@ -62,6 +62,10 @@ const server = spawn('node', [join(repoRoot, 'packages/server/dist/index.js')], 
     // run — the suites assert on behaviour, not on deliberation.
     BOT_TURN_DELAY_MS: process.env.BOT_TURN_DELAY_MS ?? '5',
     BOT_TURN_JITTER_MS: process.env.BOT_TURN_JITTER_MS ?? '5',
+    // A dropped player gets 30s to come back, which is right for someone
+    // fumbling with wifi and pure dead time for a suite asserting on what
+    // happens once it runs out.
+    RECONNECT_TIMEOUT_SEC: process.env.RECONNECT_TIMEOUT_SEC ?? '1',
   },
 });
 

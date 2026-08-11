@@ -422,6 +422,8 @@ Per socket, not per client: someone opening many connections gets many buckets. 
 
 **Smoke (`pnpm smoke:ci`).** `scripts/smoke/` drives a real server over Socket.IO, one client per player, playing whole matches out. `run.mjs` owns the server lifecycle. `pnpm smoke` targets an already-running server on 3001 for local iteration.
 
+The tournament suite is what caught the turn order skipping a fleet a bot had taken over: the round still finished, so every weaker assertion passed.
+
 Both run in CI. The smoke layer covers what unit tests structurally cannot — turn advance, timer state after a rejected shot, and what actually goes over the wire. It is what caught `fire_shot` clearing the turn timer before validating.
 
 ```

@@ -135,11 +135,12 @@ Pure functions — no state, no I/O, no networking.
 
 ```typescript
 validatePlacement(boardSize, placements): Result<Ship[]>
+shipsFromPlacements(placements): Ship[]        // lenient, for previews
 processShot(state, playerId, x, y): Result<ShotOutcome>
 checkElimination(player): boolean
 checkGameOver(state): GameOverResult | null
 resolveByTimeLimit(state): GameOverResult | null
-autoPlaceShips(boardSize, existingPlacements): ShipPlacement[]
+autoPlaceShips(boardSize, existingPlacements, avoidCells?): ShipPlacement[]
 buildTurnOrder(players, mode, shuffleFn?): string[]
 alliesOf(state, playerId): string[]
 ```
@@ -148,7 +149,9 @@ alliesOf(state, playerId): string[]
 
 **Turn order.** Free-for-all shuffles the field. Teams shuffle within each side then interleave, so one side can never fire twice in a row — without it a 3v1 remnant would get three shots per enemy shot. `shuffleFn` is injectable so the interleaving is tested deterministically.
 
-**Auto-placement.** Largest ship first, random origin and orientation, 100 retries, then a brute-force scan of all valid positions. Largest-first avoids small ships consuming the only positions a carrier could use.
+**Auto-placement.** Largest ship first, random origin and orientation, then a brute-force scan of all valid positions. Largest-first avoids small ships consuming the only positions a carrier could use. `avoidCells` (teammates' cells) is honoured for the first 100 attempts and dropped for the next 100 — a preference, so a crowded board still resolves.
+
+**Preview conversion.** `shipsFromPlacements` is the lenient counterpart to `validatePlacement`: it accepts a partial fleet and skips unknown types, because a teammate mid-placement legitimately has three ships still in the tray. It never validates bounds or overlap; the strict check happens on submit.
 
 **Collision detection.** Ships are arrays of `{x, y}` cells; hit detection is a linear scan over alive players' ships. 6 players × 5 ships × 5 cells = 150 comparisons.
 
@@ -356,7 +359,7 @@ See [Error Codes Reference](./error-codes.md).
 
 ## Testing
 
-**Unit (`pnpm test`).** GameEngine and the matchmaking queue. No server, no mocking. 67 tests.
+**Unit (`pnpm test`).** GameEngine and the matchmaking queue. No server, no mocking. 74 tests.
 
 **Smoke (`pnpm smoke:ci`).** `scripts/smoke/` drives a real server over Socket.IO, one client per player, playing whole matches out. `run.mjs` owns the server lifecycle. `pnpm smoke` targets an already-running server on 3001 for local iteration.
 
@@ -376,7 +379,10 @@ GameEngine
 │                            teams combined hits, tiebreak accuracy then ships
 │                            living members only · always names a winner
 ├── buildTurnOrder()         ffa full field · teams ABAB · uneven · single side
+├── shipsFromPlacements()    both orientations · partial fleet · unknown types
+│                            no bounds or overlap enforcement
 └── autoPlaceShips()         empty · partial · every board size (10/12/15)
+                             avoid set honoured · still places when it can't be
 
 MatchmakingQueue
 ├── holds until a party fills, then pops

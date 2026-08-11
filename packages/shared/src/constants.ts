@@ -33,6 +33,9 @@ export const PLACEMENT_TIME_LIMIT = 30;
 export const TURN_TIME_LIMIT = 15;
 export const RECONNECT_TIMEOUT = 30;
 
+/** How long a quick match search waits before giving up, in seconds. */
+export const QUEUE_TIMEOUT = 60;
+
 /** Full window for everyone to answer a rematch prompt. */
 export const REMATCH_VOTE_TIMEOUT = 60;
 /** Shortened window once a majority has already said yes. */

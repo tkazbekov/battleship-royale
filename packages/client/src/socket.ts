@@ -8,7 +8,9 @@ import {
   applyHostChanged,
   applyRosterUpdated,
   applyMatchSearchStarted,
+  applyMatchSearchUpdate,
   applyMatchSearchCancelled,
+  applyMatchSearchTimeout,
   applyMatchFound,
   applyMatchAbandoned,
   applyPlacementStarted,
@@ -109,8 +111,16 @@ export function connectSocket(displayName: string) {
     applyMatchSearchStarted(data);
   });
 
+  socket.on('match_search_update', (data) => {
+    applyMatchSearchUpdate(data);
+  });
+
   socket.on('match_search_cancelled', () => {
     applyMatchSearchCancelled();
+  });
+
+  socket.on('match_search_timeout', () => {
+    applyMatchSearchTimeout();
   });
 
   // --- Placement events ---
@@ -228,7 +238,11 @@ export function emitFindMatch(maxPlayers: number, mode: MatchMode) {
 }
 
 export function emitCancelMatchSearch() {
-  guardedEmit('cancel_match_search', {});
+  const { search } = useGameStore.getState();
+  guardedEmit('cancel_match_search', {
+    mode: search?.mode,
+    target: search?.target,
+  });
 }
 
 export function emitSetTeam(teamId: TeamId) {

@@ -280,8 +280,22 @@ export function applyMatchSearchStarted(data: {
   useGameStore.setState({ lobbyMode: 'searching', search: data });
 }
 
+export function applyMatchSearchUpdate(data: { waiting: number; target: number }) {
+  useGameStore.setState((s) => ({
+    search: s.search ? { ...s.search, waiting: data.waiting, target: data.target } : s.search,
+  }));
+}
+
 export function applyMatchSearchCancelled() {
   useGameStore.setState({ lobbyMode: 'idle', search: null });
+}
+
+export function applyMatchSearchTimeout() {
+  useGameStore.setState({
+    lobbyMode: 'idle',
+    search: null,
+    error: "No one else is looking right now — try again, or create a room and share the code.",
+  });
 }
 
 export function applyRosterUpdated(data: { players: PublicPlayerInfo[] }) {

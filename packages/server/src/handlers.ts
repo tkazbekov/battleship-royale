@@ -11,6 +11,7 @@ import {
   SHIP_DEFINITIONS,
   TEAM_IDS,
   MIN_PLAYERS,
+  QUEUE_TIMEOUT,
   REMATCH_VOTE_TIMEOUT,
   REMATCH_MAJORITY_TIMEOUT,
   ErrorCode,
@@ -35,6 +36,8 @@ import {
   dequeue,
   isQueued,
   queueDepth,
+  bucketPeers,
+  expireStaleEntries,
   normalizeTarget,
 } from './matchmaking.js';
 import { getMatch, getPlayerView, toPublicPlayerInfo } from './state-manager.js';
@@ -507,6 +510,53 @@ function leaveWaitingRoom(io: Server, socket: Socket, matchId: string, playerId:
   }
 }
 
+/** Tells everyone waiting in a bucket how full it now is. */
+function broadcastQueueDepth(io: Server, mode: MatchMode, target: number): void {
+  const waiting = queueDepth(mode, target);
+  for (const peer of bucketPeers(mode, target)) {
+    const session = getSessionByPlayerId(peer.playerId);
+    if (session?.socketId) {
+      io.to(session.socketId).emit('match_search_update', { waiting, target });
+    }
+  }
+}
+
+/**
+ * Drops players who have waited too long back to the lobby. Called on an
+ * interval from index.ts, alongside the other sweeps — the queue module itself
+ * stays free of socket concerns.
+ */
+export function sweepMatchQueue(io: Server): void {
+  const expired = expireStaleEntries(QUEUE_TIMEOUT * 1000);
+  if (expired.length === 0) return;
+
+  for (const entry of expired) {
+    log().info({
+      event: 'queue_timeout',
+      playerId: entry.playerId,
+      mode: entry.mode,
+      target: entry.target,
+      waitedMs: Date.now() - entry.queuedAt,
+    });
+
+    const session = getSessionByPlayerId(entry.playerId);
+    if (session?.socketId) {
+      io.to(session.socketId).emit('match_search_timeout', {
+        mode: entry.mode,
+        target: entry.target,
+        waitedMs: Date.now() - entry.queuedAt,
+      });
+    }
+  }
+
+  // Anyone still queued in a touched bucket needs a corrected count.
+  for (const mode of new Set(expired.map((e) => e.mode))) {
+    for (const target of new Set(expired.filter((e) => e.mode === mode).map((e) => e.target))) {
+      broadcastQueueDepth(io, mode, target);
+    }
+  }
+}
+
 /**
  * Turns a full queue party into a live match and drops everyone straight into
  * placement — there is no host and nothing to wait for, so a quick match skips
@@ -876,16 +926,22 @@ export function registerHandlers(io: Server, socket: Socket): void {
         target,
         waiting: queueDepth(mode, target),
       });
+      // Everyone already waiting sees the count tick up, instead of the UI
+      // sitting frozen on the number it had when they joined.
+      broadcastQueueDepth(io, mode, target);
       return;
     }
 
     startQuickMatch(io, party);
   });
 
-  on('cancel_match_search', () => {
+  on('cancel_match_search', (data: unknown) => {
     if (dequeue(session.id)) {
       log().info({ event: 'queue_cancelled', playerId: session.id });
       socket.emit('match_search_cancelled', {});
+      if (isObject(data) && typeof data.mode === 'string' && typeof data.target === 'number') {
+        broadcastQueueDepth(io, data.mode as MatchMode, data.target);
+      }
     }
   });
 

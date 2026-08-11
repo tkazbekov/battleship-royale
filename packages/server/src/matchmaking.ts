@@ -81,6 +81,33 @@ export function queueDepth(mode: MatchMode, target: number): number {
   return buckets.get(bucketKey(mode, target))?.length ?? 0;
 }
 
+/** Everyone currently waiting in the same bucket as this entry. */
+export function bucketPeers(mode: MatchMode, target: number): QueueEntry[] {
+  return [...(buckets.get(bucketKey(mode, target)) ?? [])];
+}
+
+/**
+ * Removes and returns everyone who has waited longer than `timeoutMs`.
+ * Without this a lone player sits on "1/2" forever, since nothing else ever
+ * clears a bucket that never fills.
+ */
+export function expireStaleEntries(timeoutMs: number, now = Date.now()): QueueEntry[] {
+  const expired: QueueEntry[] = [];
+
+  for (const [key, entries] of [...buckets]) {
+    const kept = entries.filter((entry) => {
+      if (now - entry.queuedAt < timeoutMs) return true;
+      expired.push(entry);
+      return false;
+    });
+
+    if (kept.length === 0) buckets.delete(key);
+    else buckets.set(key, kept);
+  }
+
+  return expired;
+}
+
 export function clearQueue(): void {
   buckets.clear();
 }

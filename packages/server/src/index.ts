@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 import { Server } from 'socket.io';
 import { registerSessionMiddleware, handleConnection, cleanupStaleSessions } from './connection.js';
-import { registerHandlers } from './handlers.js';
+import { registerHandlers, sweepMatchQueue } from './handlers.js';
 import { cleanupAbandonedMatches } from './match-manager.js';
 import { initFileLogging, flushSync, log } from './logger.js';
 
@@ -37,6 +37,7 @@ io.on('connection', (socket) => {
 const intervals = [
   setInterval(cleanupAbandonedMatches, 60_000),
   setInterval(cleanupStaleSessions, 60_000),
+  setInterval(() => sweepMatchQueue(io), 5_000),
 ];
 
 httpServer.listen(PORT, () => {

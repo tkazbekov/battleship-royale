@@ -5,6 +5,8 @@ import {
   dequeue,
   isQueued,
   queueDepth,
+  bucketPeers,
+  expireStaleEntries,
   normalizeTarget,
   clearQueue,
   type QueueEntry,
@@ -77,6 +79,59 @@ describe('matchmaking queue', () => {
     enqueue(entry('p1'));
     dequeue('p1');
     expect(enqueue(entry('p2'))).toBeNull();
+  });
+
+  it('expires players who have waited past the timeout', () => {
+    const now = Date.now();
+    // target 4 so two entries don't complete a party and pop the bucket.
+    enqueue({ ...entry('stale', 'ffa', 4), queuedAt: now - 90_000 });
+    enqueue({ ...entry('fresh', 'ffa', 4), queuedAt: now - 5_000 });
+
+    const expired = expireStaleEntries(60_000, now);
+
+    expect(expired.map((e) => e.playerId)).toEqual(['stale']);
+    expect(isQueued('stale')).toBe(false);
+    expect(isQueued('fresh')).toBe(true);
+    expect(queueDepth('ffa', 4)).toBe(1);
+  });
+
+  it('drops a bucket once its last entry expires', () => {
+    const now = Date.now();
+    enqueue({ ...entry('lonely'), queuedAt: now - 90_000 });
+
+    expect(expireStaleEntries(60_000, now)).toHaveLength(1);
+    expect(queueDepth('ffa', 2)).toBe(0);
+    // The next arrival starts a clean bucket rather than joining a ghost.
+    expect(enqueue(entry('newcomer'))).toBeNull();
+    expect(queueDepth('ffa', 2)).toBe(1);
+  });
+
+  it('expires across every bucket, not just the first', () => {
+    const now = Date.now();
+    enqueue({ ...entry('a', 'ffa', 2), queuedAt: now - 90_000 });
+    enqueue({ ...entry('b', 'teams', 4), queuedAt: now - 90_000 });
+    enqueue({ ...entry('c', 'ffa', 6), queuedAt: now - 90_000 });
+
+    expect(expireStaleEntries(60_000, now).map((e) => e.playerId).sort()).toEqual([
+      'a',
+      'b',
+      'c',
+    ]);
+  });
+
+  it('expires nobody when everyone is inside the window', () => {
+    enqueue(entry('p1'));
+    expect(expireStaleEntries(60_000)).toEqual([]);
+    expect(isQueued('p1')).toBe(true);
+  });
+
+  it('reports the peers waiting in a bucket', () => {
+    enqueue(entry('p1', 'ffa', 4));
+    enqueue(entry('p2', 'ffa', 4));
+    enqueue(entry('other', 'teams', 4));
+
+    expect(bucketPeers('ffa', 4).map((e) => e.playerId)).toEqual(['p1', 'p2']);
+    expect(bucketPeers('ffa', 2)).toEqual([]);
   });
 
   it('clamps the requested party size to the supported range', () => {

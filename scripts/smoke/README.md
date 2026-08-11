@@ -5,12 +5,21 @@ one client per player. They cover the parts the unit tests can't reach: the
 event protocol, turn flow across many players, reconnection, and the privacy
 guarantee as it actually goes over the wire.
 
-Start the server, then run them:
+Two ways to run them:
+
+```bash
+pnpm smoke:ci                          # builds, starts its own server, tears it down
+```
 
 ```bash
 pnpm --filter @battleship/server dev   # in one terminal
-pnpm smoke                             # in another
+pnpm smoke                             # in another — faster while iterating
 ```
+
+`smoke:ci` is what CI runs. It owns the server lifecycle, uses port 3101 to
+avoid clashing with a dev server on 3001, and always tears down — a stray
+server holding the port would break every later run on the same machine. The
+suites take their target from `SMOKE_URL`.
 
 | Script | What it proves |
 |--------|----------------|
@@ -20,5 +29,7 @@ pnpm smoke                             # in another
 
 They exit non-zero on the first failed assertion, so they chain with `&&`.
 
-These are deliberately not part of `pnpm test`: they need a live server on
-port 3001, whereas `pnpm test` is pure and runs in CI without one.
+These are deliberately not part of `pnpm test`, which stays pure and hermetic.
+They earn their keep regardless: this layer is what caught `fire_shot` clearing
+the turn timer before validating the shot, which let a player freeze a match by
+firing at an already-taken cell. Every unit test passed the whole time.

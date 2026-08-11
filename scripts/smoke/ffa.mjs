@@ -1,6 +1,6 @@
 import { io } from 'socket.io-client';
 
-const URL = 'http://localhost:3001';
+const URL = process.env.SMOKE_URL ?? 'http://localhost:3001';
 const log = (...a) => console.log(...a);
 const fail = (msg) => { console.error('FAIL:', msg); process.exit(1); };
 const wait = (sock, ev, ms = 8000) =>

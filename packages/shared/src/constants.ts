@@ -12,7 +12,22 @@ export const SHIP_DEFINITIONS: ShipDefinition[] = [
 ];
 
 export const BOARD_SIZE = 10;
-export const MAX_PLAYERS = 2;
+export const MIN_PLAYERS = 2;
+export const MAX_PLAYERS = 6;
+
+/**
+ * Board size scales with the field so the hit ratio stays interesting.
+ * 2 players keep the classic 10x10 density; more captains need more ocean
+ * to hide in. The server picks this when the match starts, from the final
+ * player count.
+ */
+export function boardSizeForPlayers(playerCount: number): number {
+  if (playerCount <= 2) return 10;
+  if (playerCount <= 4) return 12;
+  return 15;
+}
+
+export const MAX_BOARD_SIZE = boardSizeForPlayers(MAX_PLAYERS);
 
 export const PLACEMENT_TIME_LIMIT = 30;
 export const TURN_TIME_LIMIT = 15;

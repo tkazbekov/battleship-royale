@@ -178,6 +178,76 @@ export interface PlayerView {
   isSpectator: boolean;
 }
 
+// --- Tournaments ------------------------------------------------------------
+
+/** Only 'ffa' is implemented; 'teams' is the seam a team tournament slots into. */
+export type TournamentFormat = 'ffa' | 'teams';
+
+export type TournamentPhase = 'lobby' | 'running' | 'finished';
+
+/**
+ * A competitor in a bracket. One player under the FFA format; a roster under a
+ * team format. The bracket, standings and points only ever handle entrant ids,
+ * which is what keeps a team tournament a mapping change rather than a rewrite.
+ */
+export interface Entrant {
+  id: string;
+  displayName: string;
+  /** One player today. A team format would put a whole roster here. */
+  playerIds: string[];
+  isBot: boolean;
+  hits: number;
+  misses: number;
+  roundsPlayed: number;
+  /** Absent while still in it. */
+  eliminatedInRound?: number;
+}
+
+export interface TournamentGroup {
+  entrantIds: string[];
+  /** Absent for a bye, which advances unplayed. */
+  matchId?: string;
+  winnerId?: string;
+  complete: boolean;
+}
+
+export interface TournamentRound {
+  index: number;
+  groups: TournamentGroup[];
+}
+
+export interface TournamentSettings {
+  groupSize: number;
+  matchTimeLimit: number;
+}
+
+export interface TournamentStanding {
+  entrantId: string;
+  displayName: string;
+  place: number;
+  points: number;
+  hits: number;
+  misses: number;
+  roundsPlayed: number;
+  eliminatedInRound?: number;
+}
+
+/** What the client is shown. Mirrors Tournament without the Maps. */
+export interface TournamentView {
+  id: string;
+  code: string;
+  hostId: string;
+  format: TournamentFormat;
+  phase: TournamentPhase;
+  settings: TournamentSettings;
+  entrants: Entrant[];
+  rounds: TournamentRound[];
+  championId?: string;
+  standings?: TournamentStanding[];
+  /** The match this viewer should be playing right now, if any. */
+  myMatchId?: string;
+}
+
 export const ErrorCode = {
   AUTH_FAILED: 'AUTH_FAILED',
   SESSION_EXPIRED: 'SESSION_EXPIRED',
@@ -193,6 +263,10 @@ export const ErrorCode = {
   TEAM_FULL: 'TEAM_FULL',
   TEAMS_UNBALANCED: 'TEAMS_UNBALANCED',
   ALREADY_VOTED: 'ALREADY_VOTED',
+  TOURNAMENT_NOT_FOUND: 'TOURNAMENT_NOT_FOUND',
+  TOURNAMENT_IN_PROGRESS: 'TOURNAMENT_IN_PROGRESS',
+  TOURNAMENT_FULL: 'TOURNAMENT_FULL',
+  UNSUPPORTED_FORMAT: 'UNSUPPORTED_FORMAT',
   INVALID_PLACEMENT: 'INVALID_PLACEMENT',
   WRONG_PHASE: 'WRONG_PHASE',
   ALREADY_PLACED: 'ALREADY_PLACED',

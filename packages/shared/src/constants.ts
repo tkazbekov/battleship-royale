@@ -82,3 +82,24 @@ export const TOTAL_SHIP_CELLS = SHIP_DEFINITIONS.reduce((sum, s) => sum + s.size
  */
 export const BOT_TURN_DELAY_MS = 700;
 export const BOT_TURN_JITTER_MS = 600;
+
+/** Entrants per group in a tournament round, and the bounds on that. */
+export const DEFAULT_GROUP_SIZE = 4;
+export const MIN_GROUP_SIZE = 2;
+export const MIN_ENTRANTS = 2;
+export const MAX_ENTRANTS = 32;
+
+/**
+ * Tournament points by finishing place.
+ *
+ * Fixed rather than scaled by field size, so a win is worth the same wherever
+ * it happens — the property a meta-tournament across several events depends
+ * on. Every entrant scores at least once for turning up.
+ */
+export const TOURNAMENT_POINTS = [15, 10, 7, 5, 4, 3, 2, 2, 1, 1, 1, 1] as const;
+
+export function pointsForPlace(place: number): number {
+  // The fallback is what guarantees "everyone scores" stays true if the
+  // entrant cap ever grows past the table.
+  return TOURNAMENT_POINTS[place - 1] ?? 1;
+}

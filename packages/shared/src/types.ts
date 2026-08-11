@@ -98,6 +98,15 @@ export interface PlayerView {
   activePlayerId: string;
   isMyTurn: boolean;
   turnNumber: number;
+  hostId: string;
+  maxPlayers: number;
+  /**
+   * True once this player has been eliminated. They keep receiving the public
+   * match feed but can no longer act — and, deliberately, still never see live
+   * ship positions, so being knocked out doesn't turn someone into an intel
+   * leak for whoever they're sitting next to.
+   */
+  isSpectator: boolean;
 }
 
 export const ErrorCode = {

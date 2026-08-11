@@ -64,6 +64,14 @@ function requireNoMatch(session: Session, socket: Socket): boolean {
   return true;
 }
 
+/** Pushes a fresh player-specific view to one player, if they're connected. */
+function syncPlayer(io: Server, matchId: string, playerId: string): void {
+  const session = getSessionByPlayerId(playerId);
+  if (!session?.socketId) return;
+  const view = getPlayerView(matchId, playerId);
+  if (view) io.to(session.socketId).emit('state_sync', view);
+}
+
 function finishMatch(io: Server, matchId: string, result: GameOverResult): void {
   const match = getMatch(matchId);
   if (!match) return;
@@ -228,11 +236,7 @@ function transitionToCombat(io: Server, matchId: string): void {
   });
 
   for (const [playerId] of match.players) {
-    const session = getSessionByPlayerId(playerId);
-    if (session?.socketId) {
-      const view = getPlayerView(matchId, playerId);
-      if (view) io.to(session.socketId).emit('state_sync', view);
-    }
+    syncPlayer(io, matchId, playerId);
   }
 
   startTurnTimer(io, matchId);
@@ -289,6 +293,8 @@ function handleShotLogic(
         playerId: eliminatedId,
         ships: eliminated.ships,
       });
+      // Flip them into spectator mode with a fresh view.
+      syncPlayer(io, matchId, eliminatedId);
     }
   }
 

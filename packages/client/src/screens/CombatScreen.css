@@ -87,3 +87,13 @@
     width: 100%;
   }
 }
+
+.combat__spectator-banner {
+  padding: 8px 14px;
+  border-radius: var(--radius);
+  background: var(--surface-elevated);
+  border: 1px solid var(--border-light);
+  color: var(--text-dim);
+  font-size: 0.85rem;
+  text-align: center;
+}

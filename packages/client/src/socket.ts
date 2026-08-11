@@ -4,7 +4,10 @@ import {
   useGameStore,
   applyRoomCreated,
   applyPlayerJoined,
+  applyPlayerLeft,
+  applyHostChanged,
   applyMatchFound,
+  applyMatchAbandoned,
   applyPlacementStarted,
   applyPlayerReady,
   applyCombatStarted,
@@ -83,6 +86,14 @@ export function connectSocket(displayName: string) {
     applyPlayerJoined(data);
   });
 
+  socket.on('player_left', (data) => {
+    applyPlayerLeft(data);
+  });
+
+  socket.on('host_changed', (data) => {
+    applyHostChanged(data);
+  });
+
   // --- Placement events ---
 
   socket.on('placement_started', (data) => {
@@ -129,6 +140,10 @@ export function connectSocket(displayName: string) {
 
   socket.on('game_over', (data) => {
     applyGameOver(data);
+  });
+
+  socket.on('match_abandoned', () => {
+    applyMatchAbandoned();
   });
 
   // --- Match expired (stale rejoin) ---

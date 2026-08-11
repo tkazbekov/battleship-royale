@@ -1,8 +1,14 @@
 import { useState } from 'react';
+import { MIN_PLAYERS, MAX_PLAYERS, boardSizeForPlayers } from '@battleship/shared';
 import { useGameStore } from '../store';
 import { connectSocket, emitCreateRoom, emitJoinRoom, emitStartGame } from '../socket';
 import { PlayerList } from '../components/PlayerList';
 import './LobbyScreen.css';
+
+const ROOM_SIZES = Array.from(
+  { length: MAX_PLAYERS - MIN_PLAYERS + 1 },
+  (_, i) => MIN_PLAYERS + i,
+);
 
 export function LobbyScreen() {
   const displayName = useGameStore((s) => s.displayName);
@@ -13,10 +19,13 @@ export function LobbyScreen() {
   const isRoomCreator = useGameStore((s) => s.isRoomCreator);
   const players = useGameStore((s) => s.players);
   const myPlayerId = useGameStore((s) => s.myPlayerId);
+  const maxPlayers = useGameStore((s) => s.maxPlayers);
+  const hostId = useGameStore((s) => s.hostId);
 
   const [nameInput, setNameInput] = useState(displayName);
   const [codeInput, setCodeInput] = useState('');
   const [showJoin, setShowJoin] = useState(false);
+  const [roomSize, setRoomSize] = useState(MAX_PLAYERS);
 
   const handleConnect = () => {
     const name = nameInput.trim();
@@ -26,7 +35,7 @@ export function LobbyScreen() {
   };
 
   const handleCreate = () => {
-    emitCreateRoom();
+    emitCreateRoom(roomSize);
   };
 
   const handleJoin = () => {
@@ -84,16 +93,24 @@ export function LobbyScreen() {
             </button>
           </div>
           <div className="lobby__players">
-            <h3>Players ({players.length})</h3>
-            <PlayerList players={players} myPlayerId={myPlayerId} />
+            <h3>
+              Players ({players.length}/{maxPlayers})
+            </h3>
+            <PlayerList players={players} myPlayerId={myPlayerId} hostId={hostId} />
+            <p className="lobby__hint">
+              {boardSizeForPlayers(players.length)}×{boardSizeForPlayers(players.length)} ocean
+              {players.length < maxPlayers && ' — grows as more captains join'}
+            </p>
           </div>
           {isRoomCreator && (
             <button
               className="btn-primary"
               onClick={handleStart}
-              disabled={players.length < 2}
+              disabled={players.length < MIN_PLAYERS}
             >
-              {players.length < 2 ? 'Waiting for players...' : 'Start Game'}
+              {players.length < MIN_PLAYERS
+                ? `Need ${MIN_PLAYERS - players.length} more player${MIN_PLAYERS - players.length === 1 ? '' : 's'}...`
+                : `Start Game (${players.length} players)`}
             </button>
           )}
           {!isRoomCreator && (
@@ -108,6 +125,25 @@ export function LobbyScreen() {
     <div className="lobby animate-in">
       <div className="lobby__card">
         <h2>Welcome, {displayName}</h2>
+        <div className="lobby__room-size">
+          <span className="lobby__room-size-label">Room size</span>
+          <div className="lobby__room-size-options">
+            {ROOM_SIZES.map((n) => (
+              <button
+                key={n}
+                className={`lobby__size-btn ${roomSize === n ? 'lobby__size-btn--active' : ''}`}
+                onClick={() => setRoomSize(n)}
+                aria-pressed={roomSize === n}
+              >
+                {n}
+              </button>
+            ))}
+          </div>
+          <span className="lobby__hint">
+            {boardSizeForPlayers(roomSize)}×{boardSizeForPlayers(roomSize)} ocean · last captain
+            standing
+          </span>
+        </div>
         <div className="lobby__actions">
           <button className="btn-primary" onClick={handleCreate}>
             Create Room

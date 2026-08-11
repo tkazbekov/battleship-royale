@@ -5,12 +5,13 @@ import type {
   ShipPlacement,
   Shot,
   PublicPlayerInfo,
+  PlayerView,
   RevealedShip,
   PlayerResult,
   HitResult,
   GameError,
 } from '@battleship/shared';
-import { SHIP_DEFINITIONS } from '@battleship/shared';
+import { SHIP_DEFINITIONS, MAX_PLAYERS } from '@battleship/shared';
 import { estimatedServerNow } from './time-sync';
 import { safeSessionRemove } from './session-storage';
 
@@ -25,6 +26,8 @@ export interface GameState {
   // Lobby
   inviteCode: string | null;
   isRoomCreator: boolean;
+  hostId: string | null;
+  maxPlayers: number;
   lobbyMode: 'idle' | 'creating' | 'joining' | 'waiting';
 
   // Match (mirrors PlayerView)
@@ -38,6 +41,8 @@ export interface GameState {
   activePlayerId: string | null;
   isMyTurn: boolean;
   turnNumber: number;
+  turnOrder: string[];
+  isSpectator: boolean;
 
   // Timers (absolute server timestamps)
   turnEndsAt: number | null;
@@ -83,6 +88,8 @@ const initialGameState = {
   myPlayerId: null,
   inviteCode: null,
   isRoomCreator: false,
+  hostId: null,
+  maxPlayers: MAX_PLAYERS,
   lobbyMode: 'idle' as const,
   matchId: null,
   phase: null,
@@ -94,6 +101,8 @@ const initialGameState = {
   activePlayerId: null,
   isMyTurn: false,
   turnNumber: 0,
+  turnOrder: [],
+  isSpectator: false,
   turnEndsAt: null,
   placementEndsAt: null,
   selectedShipType: null,
@@ -164,11 +173,17 @@ function updatePlayer(
 
 // --- Internal actions called by socket event handlers ---
 
-export function applyRoomCreated(data: { inviteCode: string; matchId: string }) {
+export function applyRoomCreated(data: {
+  inviteCode: string;
+  matchId: string;
+  maxPlayers: number;
+}) {
   const { myPlayerId, displayName } = useGameStore.getState();
   useGameStore.setState({
     inviteCode: data.inviteCode,
     matchId: data.matchId,
+    maxPlayers: data.maxPlayers,
+    hostId: myPlayerId,
     isRoomCreator: true,
     lobbyMode: 'waiting',
     phase: 'waiting',
@@ -214,15 +229,33 @@ export function applyMatchFound(data: {
   inviteCode: string;
   players: PublicPlayerInfo[];
   boardSize: number;
+  maxPlayers: number;
+  hostId: string;
 }) {
-  useGameStore.setState({
+  useGameStore.setState((s) => ({
     matchId: data.matchId,
     inviteCode: data.inviteCode,
     players: data.players,
     boardSize: data.boardSize,
-    phase: 'waiting',
-    lobbyMode: 'waiting',
-  });
+    maxPlayers: data.maxPlayers,
+    hostId: data.hostId,
+    isRoomCreator: data.hostId === s.myPlayerId,
+    phase: 'waiting' as const,
+    lobbyMode: 'waiting' as const,
+  }));
+}
+
+export function applyPlayerLeft(data: { playerId: string }) {
+  useGameStore.setState((s) => ({
+    players: s.players.filter((p) => p.id !== data.playerId),
+  }));
+}
+
+export function applyHostChanged(data: { hostId: string }) {
+  useGameStore.setState((s) => ({
+    hostId: data.hostId,
+    isRoomCreator: data.hostId === s.myPlayerId,
+  }));
 }
 
 export function applyPlacementStarted(data: {
@@ -261,6 +294,7 @@ export function applyCombatStarted(data: {
     activePlayerId: data.activePlayerId,
     isMyTurn: data.activePlayerId === s.myPlayerId,
     turnNumber: 1,
+    turnOrder: data.turnOrder,
     turnEndsAt: data.turnEndsAt ?? null,
     viewMode: 'combat' as const,
     placementEndsAt: null,
@@ -285,7 +319,11 @@ export function applyShotResult(data: {
       timestamp: data.timestamp,
     };
 
-    const anyHit = data.results.some((r) => r.hit);
+    // The server credits one hit per ship struck, so a shot landing on two
+    // players' ships is worth two. Counting it as one here drifted the
+    // client's scoreboard away from the server's.
+    const hitCount = data.results.filter((r) => r.hit).length;
+    const anyHit = hitCount > 0;
     const isMe = data.playerId === s.myPlayerId;
 
     let myShips = s.myShips;
@@ -305,7 +343,7 @@ export function applyShotResult(data: {
 
     const players = s.players.map((p) =>
       p.id === data.playerId
-        ? { ...p, hits: p.hits + (anyHit ? 1 : 0), misses: p.misses + (anyHit ? 0 : 1) }
+        ? { ...p, hits: p.hits + hitCount, misses: p.misses + (anyHit ? 0 : 1) }
         : p,
     );
 
@@ -356,6 +394,8 @@ export function applyPlayerEliminated(data: {
       ...s.sunkShips,
       ...data.ships.map((ship) => ({ ownerId: data.playerId, ship })),
     ],
+    isSpectator: data.playerId === s.myPlayerId ? true : s.isSpectator,
+    isMyTurn: data.playerId === s.myPlayerId ? false : s.isMyTurn,
   }));
 }
 
@@ -383,19 +423,8 @@ export function applyGameOver(data: {
   });
 }
 
-export function applyFullState(view: {
-  matchId: string;
-  phase: MatchPhase;
-  boardSize: number;
-  myShips: Ship[];
-  players: PublicPlayerInfo[];
-  shots: Shot[];
-  sunkShips: RevealedShip[];
-  activePlayerId: string;
-  isMyTurn: boolean;
-  turnNumber: number;
-}) {
-  useGameStore.setState({
+export function applyFullState(view: PlayerView) {
+  useGameStore.setState((s) => ({
     matchId: view.matchId,
     phase: view.phase,
     boardSize: view.boardSize,
@@ -406,7 +435,26 @@ export function applyFullState(view: {
     activePlayerId: view.activePlayerId,
     isMyTurn: view.isMyTurn,
     turnNumber: view.turnNumber,
-  });
+    hostId: view.hostId,
+    maxPlayers: view.maxPlayers,
+    isSpectator: view.isSpectator,
+    isRoomCreator: view.hostId === s.myPlayerId,
+  }));
+}
+
+/**
+ * Everyone left or was knocked out — the match ended with no winner. Send the
+ * player back to the lobby rather than leaving them on a frozen combat board.
+ */
+export function applyMatchAbandoned() {
+  safeSessionRemove('matchId');
+  useGameStore.setState((s) => ({
+    ...initialGameState,
+    connected: s.connected,
+    displayName: s.displayName,
+    myPlayerId: s.myPlayerId,
+    error: 'Match abandoned — everyone left.',
+  }));
 }
 
 export function applyError(data: GameError) {

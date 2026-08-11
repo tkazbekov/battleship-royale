@@ -21,6 +21,10 @@ export function CombatScreen() {
   const viewMode = useGameStore((s) => s.viewMode);
   const toggleViewMode = useGameStore((s) => s.toggleViewMode);
   const lastShotResult = useGameStore((s) => s.lastShotResult);
+  const turnOrder = useGameStore((s) => s.turnOrder);
+  const isSpectator = useGameStore((s) => s.isSpectator);
+
+  const survivors = useMemo(() => players.filter((p) => p.alive).length, [players]);
 
   const activePlayerName = useMemo(() => {
     const p = players.find((p) => p.id === activePlayerId);
@@ -30,13 +34,14 @@ export function CombatScreen() {
   const handleFireShot = useCallback(
     (x: number, y: number) => {
       if (!isMyTurn || viewMode !== 'combat') return;
+      if (isSpectator) return;
       const alreadyFired = shots.some(
         (s) => s.playerId === myPlayerId && s.x === x && s.y === y,
       );
       if (alreadyFired) return;
       emitFireShot(x, y);
     },
-    [isMyTurn, viewMode, shots, myPlayerId],
+    [isMyTurn, viewMode, shots, myPlayerId, isSpectator],
   );
 
   useKeyboardShortcut('Space', toggleViewMode);
@@ -45,11 +50,20 @@ export function CombatScreen() {
 
   return (
     <div className="combat animate-in">
+      {isSpectator && (
+        <div className="combat__spectator-banner">
+          Eliminated — spectating. {survivors} captain{survivors === 1 ? '' : 's'} still afloat.
+        </div>
+      )}
       <div className="combat__header">
         <div className="combat__turn-info">
           <h2>Turn {turnNumber}</h2>
           <span className={`combat__whose-turn ${isMyTurn ? 'combat__whose-turn--mine' : ''}`}>
-            {isMyTurn ? 'Your turn — fire!' : `${activePlayerName}'s turn`}
+            {isSpectator
+              ? `${activePlayerName}'s turn`
+              : isMyTurn
+                ? 'Your turn — fire!'
+                : `${activePlayerName}'s turn`}
           </span>
         </div>
         <div className="combat__header-right">
@@ -105,6 +119,7 @@ export function CombatScreen() {
             players={players}
             activePlayerId={activePlayerId}
             myPlayerId={myPlayerId}
+            turnOrder={turnOrder}
             showStats
           />
         </div>

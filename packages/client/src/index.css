@@ -45,7 +45,10 @@
   --font-sans: 'Inter', system-ui, -apple-system, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, Consolas, monospace;
 
-  --cell-size: 42px;
+  /* Upper bound only. Board.tsx narrows --cell-size per board so a 15x15
+     ocean fits the viewport without scrolling. */
+  --cell-size-max: 42px;
+  --cell-size: var(--cell-size-max);
   --board-gap: 1px;
   --radius: 6px;
   --radius-lg: 10px;
@@ -62,7 +65,7 @@
   -moz-osx-font-smoothing: grayscale;
 
   @media (max-width: 768px) {
-    --cell-size: 32px;
+    --cell-size-max: 32px;
     font-size: 14px;
   }
 }

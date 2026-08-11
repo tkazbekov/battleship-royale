@@ -121,8 +121,14 @@ export function Board({
     );
   }, [mode, shots, myPlayerId]);
 
+  // A 15x15 board at the full 42px cell overflows the viewport, so cap the
+  // cell size to whatever fits. size + 1 accounts for the header row/column.
+  const wrapperStyle = {
+    '--cell-size': `min(var(--cell-size-max), calc(min(92vw, 62vh) / ${size + 1}))`,
+  } as React.CSSProperties;
+
   return (
-    <div className="board-wrapper" onMouseLeave={onMouseLeave}>
+    <div className="board-wrapper" style={wrapperStyle} onMouseLeave={onMouseLeave}>
       <div
         className="board"
         style={{

@@ -67,5 +67,8 @@ export function getPlayerView(matchId: string, playerId: string): PlayerView | n
     activePlayerId,
     isMyTurn: activePlayerId === playerId,
     turnNumber: match.turnNumber,
+    hostId: match.hostId,
+    maxPlayers: match.settings.maxPlayers,
+    isSpectator: !player.alive,
   };
 }

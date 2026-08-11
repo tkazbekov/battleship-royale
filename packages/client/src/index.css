@@ -54,9 +54,11 @@
   --font-sans: 'Inter', system-ui, -apple-system, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, Consolas, monospace;
 
-  /* Upper bound only. Board.tsx narrows --cell-size per board so a 15x15
-     ocean fits the viewport without scrolling. */
+  /* Board.tsx picks --cell-size per board, clamped between these. The floor
+     matters at 12 players: a 21x21 ocean can't fit a phone at a tappable
+     size, so it pans instead of collapsing. */
   --cell-size-max: 42px;
+  --cell-size-min: 18px;
   --cell-size: var(--cell-size-max);
   --board-gap: 1px;
   --radius: 6px;
@@ -239,5 +241,11 @@ input::placeholder {
 
   .btn-small {
     min-height: 36px;
+  }
+
+  /* A finger needs more than a mouse pointer. Large boards scroll rather
+     than shrinking past this. */
+  :root {
+    --cell-size-min: 24px;
   }
 }

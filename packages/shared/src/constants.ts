@@ -13,18 +13,24 @@ export const SHIP_DEFINITIONS: ShipDefinition[] = [
 
 export const BOARD_SIZE = 10;
 export const MIN_PLAYERS = 2;
-export const MAX_PLAYERS = 6;
+export const MAX_PLAYERS = 12;
 
 /**
  * Board size scales with the field so the hit ratio stays interesting.
- * 2 players keep the classic 10x10 density; more captains need more ocean
- * to hide in. The server picks this when the match starts, from the final
- * player count.
+ *
+ * The target is roughly 46% density (ship cells over board cells) at the top
+ * of each tier, which keeps a 12-player match hitting about as often as a
+ * 2-player one. Sizing by area rather than by player count directly is what
+ * lets the cap move without the game changing character.
+ *
+ * The server picks this when the match starts, from the final player count.
  */
 export function boardSizeForPlayers(playerCount: number): number {
   if (playerCount <= 2) return 10;
   if (playerCount <= 4) return 12;
-  return 15;
+  if (playerCount <= 6) return 15;
+  if (playerCount <= 9) return 18;
+  return 21;
 }
 
 export const MAX_BOARD_SIZE = boardSizeForPlayers(MAX_PLAYERS);

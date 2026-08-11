@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import type { MatchMode } from '@battleship/shared';
+import { MIN_PLAYERS, MAX_PLAYERS } from '@battleship/shared';
 import {
   enqueue,
   dequeue,
@@ -135,8 +136,10 @@ describe('matchmaking queue', () => {
   });
 
   it('clamps the requested party size to the supported range', () => {
-    expect(normalizeTarget(1)).toBe(2);
-    expect(normalizeTarget(99)).toBe(6);
+    // Bounds come from the shared constants so raising the cap doesn't
+    // silently leave this asserting the old one.
+    expect(normalizeTarget(1)).toBe(MIN_PLAYERS);
+    expect(normalizeTarget(99)).toBe(MAX_PLAYERS);
     expect(normalizeTarget(4)).toBe(4);
     expect(normalizeTarget(3.7)).toBe(3);
     expect(normalizeTarget(undefined)).toBe(2);

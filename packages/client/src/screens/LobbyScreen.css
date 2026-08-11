@@ -189,3 +189,18 @@
   color: var(--team-b);
   background: var(--team-b-dim);
 }
+
+.lobby__stepper {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.lobby__stepper-value {
+  font-family: var(--font-mono);
+  font-size: 1.4rem;
+  font-weight: 700;
+  color: var(--accent);
+  min-width: 2ch;
+  text-align: center;
+}

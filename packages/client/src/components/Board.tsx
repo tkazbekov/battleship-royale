@@ -47,7 +47,7 @@ function buildKey(x: number, y: number): string {
   return `${x},${y}`;
 }
 
-export const COL_LETTERS = 'ABCDEFGHIJKLMNO';
+export const COL_LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 
 export function Board({
   size,
@@ -201,12 +201,16 @@ export function Board({
     );
   }, [mode, shots, teamIds]);
 
-  // A 15x15 board at the full 42px cell overflows the viewport, so cap the
-  // cell size to whatever fits. size + 1 accounts for the header row/column.
-  // The vh share is generous because a phone in landscape is height-bound;
-  // .board-wrapper scrolls if even this doesn't fit.
+  // Shrink cells to fit the viewport, but never below --cell-size-min: a
+  // 21x21 board on a phone would otherwise collapse to ~16px cells, and a
+  // cell too small to tap reliably is worse than one you have to pan to.
+  // .board-wrapper scrolls when the floor wins. size + 1 accounts for the
+  // header row/column.
   const wrapperStyle = {
-    '--cell-size': `min(var(--cell-size-max), calc(min(94vw, 70vh) / ${size + 1}))`,
+    '--cell-size': `max(
+      var(--cell-size-min),
+      min(var(--cell-size-max), calc(min(94vw, 70vh) / ${size + 1}))
+    )`,
   } as React.CSSProperties;
 
   return (

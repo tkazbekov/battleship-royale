@@ -19,6 +19,7 @@ import {
   type TeamId,
   SHIP_DEFINITIONS,
   BOARD_SIZE,
+  MIN_PLAYERS,
   MAX_PLAYERS,
   TOTAL_SHIP_CELLS,
   boardSizeForPlayers,
@@ -270,6 +271,28 @@ describe('boardSizeForPlayers', () => {
   it('widens to 15x15 for 5-6 captains', () => {
     expect(boardSizeForPlayers(5)).toBe(15);
     expect(boardSizeForPlayers(6)).toBe(15);
+  });
+
+  it('widens again past six captains', () => {
+    expect(boardSizeForPlayers(7)).toBe(18);
+    expect(boardSizeForPlayers(9)).toBe(18);
+    expect(boardSizeForPlayers(10)).toBe(21);
+    expect(boardSizeForPlayers(12)).toBe(21);
+  });
+
+  it('never shrinks as the field grows', () => {
+    for (let n = 1; n < MAX_PLAYERS; n++) {
+      expect(boardSizeForPlayers(n + 1)).toBeGreaterThanOrEqual(boardSizeForPlayers(n));
+    }
+  });
+
+  it('holds density under 50% at every player count', () => {
+    // Density drives how often a shot lands. Letting it drift as the cap
+    // moves would quietly change how the game plays at the top end.
+    for (let n = MIN_PLAYERS; n <= MAX_PLAYERS; n++) {
+      const size = boardSizeForPlayers(n);
+      expect((n * TOTAL_SHIP_CELLS) / (size * size)).toBeLessThan(0.5);
+    }
   });
 
   it('never shrinks below the 2-player board', () => {

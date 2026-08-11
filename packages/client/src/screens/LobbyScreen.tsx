@@ -22,11 +22,6 @@ import {
 import { PlayerList } from '../components/PlayerList';
 import './LobbyScreen.css';
 
-const ROOM_SIZES = Array.from(
-  { length: MAX_PLAYERS - MIN_PLAYERS + 1 },
-  (_, i) => MIN_PLAYERS + i,
-);
-
 export function LobbyScreen() {
   const displayName = useGameStore((s) => s.displayName);
   const setDisplayName = useGameStore((s) => s.setDisplayName);
@@ -225,17 +220,24 @@ export function LobbyScreen() {
         </div>
         <div className="lobby__room-size">
           <span className="lobby__room-size-label">Room size</span>
-          <div className="lobby__room-size-options">
-            {ROOM_SIZES.map((n) => (
-              <button
-                key={n}
-                className={`lobby__size-btn ${roomSize === n ? 'lobby__size-btn--active' : ''}`}
-                onClick={() => setRoomSize(n)}
-                aria-pressed={roomSize === n}
-              >
-                {n}
-              </button>
-            ))}
+          <div className="lobby__stepper">
+            <button
+              className="lobby__size-btn"
+              onClick={() => setRoomSize((n) => Math.max(MIN_PLAYERS, n - 1))}
+              disabled={roomSize <= MIN_PLAYERS}
+              aria-label="Fewer players"
+            >
+              −
+            </button>
+            <span className="lobby__stepper-value">{roomSize}</span>
+            <button
+              className="lobby__size-btn"
+              onClick={() => setRoomSize((n) => Math.min(MAX_PLAYERS, n + 1))}
+              disabled={roomSize >= MAX_PLAYERS}
+              aria-label="More players"
+            >
+              +
+            </button>
           </div>
           <span className="lobby__hint">
             {boardSizeForPlayers(roomSize)}×{boardSizeForPlayers(roomSize)} ocean ·{' '}

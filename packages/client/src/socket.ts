@@ -1,5 +1,5 @@
 import { io, type Socket } from 'socket.io-client';
-import type { ShipPlacement, GameError, MatchMode, TeamId } from '@battleship/shared';
+import type { ShipPlacement, GameError, MatchMode, TeamId, BotSkill } from '@battleship/shared';
 import { PLACEMENT_PREVIEW_INTERVAL } from '@battleship/shared';
 import {
   useGameStore,
@@ -325,4 +325,12 @@ export function emitLeaveMatch() {
   guardedEmit('leave_match', {});
   safeSessionRemove('matchId');
   useGameStore.getState().returnToLobby();
+}
+
+export function emitAddBot(skill: BotSkill = 'veteran') {
+  guardedEmit('add_bot', { skill });
+}
+
+export function emitRemoveBot(playerId: string) {
+  guardedEmit('remove_bot', { playerId });
 }

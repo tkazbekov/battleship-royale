@@ -6,6 +6,7 @@ import type {
   PlayerState,
   Result,
   TeamId,
+  BotSkill,
 } from '@battleship/shared';
 import {
   BOARD_SIZE,
@@ -23,6 +24,7 @@ import {
 } from '@battleship/shared';
 import { getMatch, setMatch, deleteMatch, getMatchIds } from './state-manager.js';
 import { buildTurnOrder } from './engine/game-engine.js';
+import { matchLog } from './logger.js';
 import { clearMatchTimers } from './timers.js';
 
 function generateInviteCode(): string {
@@ -52,6 +54,61 @@ function createDefaultPlayer(
     connected: true,
     placementReady: false,
   };
+}
+
+const BOT_NAMES = [
+  'Commodore Byte',
+  'Admiral Nought',
+  'Captain Cipher',
+  'Bosun Binary',
+  'Ensign Echo',
+  'Skipper Sigma',
+  'Mate Modulo',
+  'Pilot Parity',
+  'Rear Admiral Root',
+  'Lieutenant Loop',
+  'Chief Checksum',
+];
+
+/**
+ * Adds a bot to a waiting room. Bots are ordinary players with no session —
+ * they never disconnect, and every path that emits to a socket already skips
+ * anyone without one.
+ */
+export function addBot(matchId: string, skill: BotSkill = 'veteran'): Result<PlayerState> {
+  const match = getMatch(matchId);
+  if (!match) return { ok: false, error: { code: ErrorCode.MATCH_NOT_FOUND, message: 'Match does not exist' } };
+  if (match.phase !== 'waiting') return { ok: false, error: { code: ErrorCode.MATCH_IN_PROGRESS, message: 'Match has already started' } };
+  if (match.players.size >= match.settings.maxPlayers) return { ok: false, error: { code: ErrorCode.ROOM_FULL, message: 'Room is full' } };
+
+  const taken = new Set([...match.players.values()].map((p) => p.displayName));
+  const name = BOT_NAMES.find((n) => !taken.has(n)) ?? `Bot ${match.players.size + 1}`;
+
+  const teamId = match.settings.mode === 'teams' ? smallestTeam(match) : undefined;
+  const bot: PlayerState = {
+    ...createDefaultPlayer(uuidv4(), name, teamId),
+    isBot: true,
+    botSkill: skill,
+  };
+
+  match.players.set(bot.id, bot);
+  return { ok: true, data: bot };
+}
+
+export function removeBot(matchId: string, botId: string): Result<MatchState> {
+  const match = getMatch(matchId);
+  if (!match) return { ok: false, error: { code: ErrorCode.MATCH_NOT_FOUND, message: 'Match does not exist' } };
+  if (match.phase !== 'waiting') return { ok: false, error: { code: ErrorCode.MATCH_IN_PROGRESS, message: 'Match has already started' } };
+
+  const player = match.players.get(botId);
+  if (!player?.isBot) return { ok: false, error: { code: ErrorCode.NOT_IN_MATCH, message: 'No such bot' } };
+
+  match.players.delete(botId);
+  return { ok: true, data: match };
+}
+
+export function hasHumans(match: MatchState): boolean {
+  return [...match.players.values()].some((p) => !p.isBot);
 }
 
 /** The fleets in play for this match. */
@@ -324,6 +381,14 @@ export function cleanupMatch(matchId: string): void {
   if (match?.settings.inviteCode) {
     inviteCodes.delete(match.settings.inviteCode);
   }
+  if (match) {
+    matchLog(matchId).info({
+      event: 'match_cleaned',
+      phase: match.phase,
+      players: match.players.size,
+      bots: [...match.players.values()].filter((p) => p.isBot).length,
+    });
+  }
   deleteMatch(matchId);
 }
 
@@ -332,20 +397,30 @@ export function cleanupAbandonedMatches(): void {
     const match = getMatch(matchId);
     if (!match) continue;
 
-    const allDisconnected = [...match.players.values()].every((p) => !p.connected);
-    if (!allDisconnected) continue;
+    // Humans only. Bots are permanently "connected", so asking whether every
+    // *player* has gone would leave a match whose humans all left running
+    // forever, timers and all.
+    const humans = [...match.players.values()].filter((p) => !p.isBot);
+    const abandoned = humans.every((p) => !p.connected);
+    if (!abandoned) continue;
 
     if (match.phase === 'finished') {
       cleanupMatch(matchId);
       continue;
     }
 
-    const oldestDisconnect = Math.min(
-      ...[...match.players.values()]
-        .filter((p) => p.disconnectedAt)
-        .map((p) => p.disconnectedAt!),
-    );
-    if (Date.now() - oldestDisconnect > 60_000) {
+    const disconnectTimes = humans
+      .filter((p) => p.disconnectedAt)
+      .map((p) => p.disconnectedAt!);
+
+    // No humans at all, or none that ever recorded a disconnect: nothing is
+    // coming back for this match.
+    if (disconnectTimes.length === 0) {
+      cleanupMatch(matchId);
+      continue;
+    }
+
+    if (Date.now() - Math.min(...disconnectTimes) > 60_000) {
       cleanupMatch(matchId);
     }
   }

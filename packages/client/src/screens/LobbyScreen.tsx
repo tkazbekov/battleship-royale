@@ -21,6 +21,8 @@ import {
   emitAutoBalanceTeams,
   emitFindMatch,
   emitCancelMatchSearch,
+  emitAddBot,
+  emitRemoveBot,
 } from '../socket';
 import { PlayerList } from '../components/PlayerList';
 import './LobbyScreen.css';
@@ -59,6 +61,7 @@ export function LobbyScreen() {
   const fleets = activeTeams(matchTeamCount);
   const sizeOf = (t: TeamId) => players.filter((p) => p.teamId === t).length;
   const emptyFleets = fleets.filter((t) => sizeOf(t) === 0);
+  const bots = players.filter((p) => p.isBot);
   const teamsReady = emptyFleets.length === 0;
   const canStart =
     players.length >= MIN_PLAYERS && (matchMode !== 'teams' || teamsReady);
@@ -185,6 +188,36 @@ export function LobbyScreen() {
                   Auto-balance
                 </button>
               )}
+            </div>
+          )}
+
+          {isRoomCreator && (
+            <div className="lobby__bots">
+              <span className="lobby__room-size-label">Add a bot</span>
+              <div className="lobby__room-size-options">
+                <button
+                  className="lobby__mode-btn"
+                  onClick={() => emitAddBot('rookie')}
+                  disabled={players.length >= maxPlayers}
+                >
+                  Rookie
+                </button>
+                <button
+                  className="lobby__mode-btn"
+                  onClick={() => emitAddBot('veteran')}
+                  disabled={players.length >= maxPlayers}
+                >
+                  Veteran
+                </button>
+                {bots.length > 0 && (
+                  <button
+                    className="btn-secondary btn-small"
+                    onClick={() => emitRemoveBot(bots[bots.length - 1].id)}
+                  >
+                    Remove
+                  </button>
+                )}
+              </div>
             </div>
           )}
 

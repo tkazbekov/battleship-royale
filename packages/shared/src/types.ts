@@ -79,11 +79,16 @@ export interface MatchSettings {
   inviteCode?: string;
 }
 
+export type BotSkill = 'rookie' | 'veteran';
+
 export interface PlayerState {
   id: string;
   displayName: string;
   /** Set in teams mode only; undefined in a free-for-all. */
   teamId?: TeamId;
+  /** Bots have no socket and never disconnect. */
+  isBot?: boolean;
+  botSkill?: BotSkill;
   ships: Ship[];
   hits: number;
   misses: number;
@@ -125,6 +130,7 @@ export interface PublicPlayerInfo {
   id: string;
   displayName: string;
   teamId?: TeamId;
+  isBot?: boolean;
   alive: boolean;
   hits: number;
   misses: number;

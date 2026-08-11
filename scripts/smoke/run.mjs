@@ -17,7 +17,7 @@ const repoRoot = join(here, '..', '..');
 
 const PORT = Number(process.env.PORT ?? 3101);
 const URL = `http://localhost:${PORT}`;
-const SUITES = ['ffa.mjs', 'teams.mjs', 'flows.mjs'];
+const SUITES = ['ffa.mjs', 'teams.mjs', 'flows.mjs', 'bots.mjs'];
 
 function run(command, args, options = {}) {
   return new Promise((resolve, reject) => {
@@ -57,6 +57,11 @@ const server = spawn('node', [join(repoRoot, 'packages/server/dist/index.js')], 
     // through any burst allowance.
     RATE_LIMIT_CAPACITY: process.env.RATE_LIMIT_CAPACITY ?? '200',
     RATE_LIMIT_REFILL_PER_SEC: process.env.RATE_LIMIT_REFILL_PER_SEC ?? '2000',
+    // Bots pause ~1s before firing so a human can follow the volley. A full
+    // match is hundreds of bot shots, so that pacing alone would dominate the
+    // run — the suites assert on behaviour, not on deliberation.
+    BOT_TURN_DELAY_MS: process.env.BOT_TURN_DELAY_MS ?? '5',
+    BOT_TURN_JITTER_MS: process.env.BOT_TURN_JITTER_MS ?? '5',
   },
 });
 

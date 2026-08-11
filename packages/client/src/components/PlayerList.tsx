@@ -78,6 +78,7 @@ export function PlayerList({
               )}
               <span>{p.displayName}</span>
               {isMe && <span className="player-list__you">(you)</span>}
+              {p.isBot && <span className="player-list__badge">bot</span>}
               {!isMe && myTeamId && p.teamId === myTeamId && (
                 <span className="player-list__you">ally</span>
               )}

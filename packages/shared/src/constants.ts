@@ -74,3 +74,11 @@ export const REMATCH_VOTE_TIMEOUT = 60;
 export const REMATCH_MAJORITY_TIMEOUT = 10;
 
 export const TOTAL_SHIP_CELLS = SHIP_DEFINITIONS.reduce((sum, s) => sum + s.size, 0);
+
+/**
+ * How long a bot pauses before firing. Not for realism — without it the bot
+ * would sit until its 15s turn timer expired, and a human can't follow a
+ * volley that resolves instantly either.
+ */
+export const BOT_TURN_DELAY_MS = 700;
+export const BOT_TURN_JITTER_MS = 600;

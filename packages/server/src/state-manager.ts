@@ -29,6 +29,7 @@ export function toPublicPlayerInfo(p: PlayerState): PublicPlayerInfo {
     id: p.id,
     displayName: p.displayName,
     teamId: p.teamId,
+    isBot: p.isBot,
     alive: p.alive,
     hits: p.hits,
     misses: p.misses,

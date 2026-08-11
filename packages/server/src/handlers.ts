@@ -7,12 +7,15 @@ import type {
   Ship,
   Shot,
   TeamId,
+  BotSkill,
 } from '@battleship/shared';
 import {
   SHIP_DEFINITIONS,
   TEAM_IDS,
   MIN_PLAYERS,
   MAX_PLAYERS,
+  BOT_TURN_DELAY_MS,
+  BOT_TURN_JITTER_MS,
   QUEUE_TIMEOUT,
   PLACEMENT_PREVIEW_INTERVAL,
   normalizeTeamCount,
@@ -35,6 +38,8 @@ import {
   resetForRematch,
   reassignHostIfNeeded,
   cleanupMatch,
+  addBot,
+  removeBot,
 } from './match-manager.js';
 import {
   type QueueEntry,
@@ -56,6 +61,7 @@ import {
   autoPlaceShips,
   alliesOf,
 } from './engine/game-engine.js';
+import { chooseShot } from './engine/bot.js';
 import {
   setTurnTimer,
   clearTurnTimer,
@@ -210,6 +216,80 @@ function allyCellKeys(match: MatchState, playerId: string): Set<string> {
   return keys;
 }
 
+/**
+ * Places every bot's fleet and marks them ready, so the existing all-ready
+ * check carries them without a special case. Called when placement opens.
+ */
+function placeBots(io: Server, matchId: string): void {
+  const match = getMatch(matchId);
+  if (!match) return;
+
+  for (const [playerId, player] of match.players) {
+    if (!player.isBot || player.placementReady) continue;
+
+    const placements = autoPlaceShips(
+      match.boardSize,
+      [],
+      allyCellKeys(match, playerId),
+    );
+    const result = validatePlacement(match.boardSize, placements);
+    if (!result.ok) continue;
+
+    player.ships = result.data;
+    player.placementReady = true;
+    sendAllyPlacement(io, match, playerId, player.ships, true);
+    io.to(matchId).emit('player_ready', { playerId });
+  }
+}
+
+/**
+ * Bot thinking time, tunable so automated runs aren't paced by it. A full
+ * 12-player match is hundreds of bot shots; at a second each that's minutes of
+ * deliberate pausing the smoke suite has no reason to sit through.
+ */
+function envMs(name: string, fallback: number): number {
+  const parsed = Number(process.env[name]);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
+}
+const botDelay = () => envMs('BOT_TURN_DELAY_MS', BOT_TURN_DELAY_MS);
+const botJitter = () => envMs('BOT_TURN_JITTER_MS', BOT_TURN_JITTER_MS);
+
+/**
+ * Fires for a bot after a short pause.
+ *
+ * Without this the bot would sit until its 15s turn timer expired and auto-fire
+ * took over — technically playable, unbearably slow. The delay is deliberate
+ * rather than instant so a human can follow what happened.
+ */
+function scheduleBotTurn(io: Server, matchId: string, botId: string): void {
+  const match = getMatch(matchId);
+  const bot = match?.players.get(botId);
+  if (!match || !bot?.isBot) return;
+
+  const delay = botDelay() + Math.floor(Math.random() * botJitter());
+
+  setTimeout(
+    guarded('bot_turn', matchId, () => {
+      const current = getMatch(matchId);
+      if (!current || current.phase !== 'combat') return;
+      // The turn may have moved on — a match clock expiring, say.
+      if (current.turnOrder[current.activeTurnIndex] !== botId) return;
+
+      const target = chooseShot(current, botId, bot.botSkill ?? 'veteran');
+      if (!target) return;
+
+      matchLog(matchId).debug({
+        event: 'bot_fired',
+        playerId: botId,
+        skill: bot.botSkill,
+        ...target,
+      });
+      handleShotLogic(io, matchId, botId, target.x, target.y);
+    }),
+    delay,
+  );
+}
+
 /** Pushes a fresh player-specific view to one player, if they're connected. */
 function syncPlayer(io: Server, matchId: string, playerId: string): void {
   const session = getSessionByPlayerId(playerId);
@@ -256,8 +336,15 @@ function openRematchVote(io: Server, matchId: string): void {
   const match = getMatch(matchId);
   if (!match) return;
 
+  // Bots always accept — they have nothing to decide and shouldn't hold up a
+  // vote or, worse, be the reason a rematch never resolves.
+  const votes = new Map<string, boolean>();
+  for (const [playerId, player] of match.players) {
+    if (player.isBot) votes.set(playerId, true);
+  }
+
   match.rematch = {
-    votes: new Map(),
+    votes,
     deadline: Date.now() + REMATCH_VOTE_TIMEOUT * 1000,
     hastened: false,
   };
@@ -345,6 +432,12 @@ function startTurnTimer(io: Server, matchId: string): void {
 
   const ms = match.settings.turnTimeLimit * 1000;
   const activePlayerId = match.turnOrder[match.activeTurnIndex];
+
+  // A bot acts on its own well inside the window; the timer below stays armed
+  // as the backstop in case its shot never lands.
+  if (match.players.get(activePlayerId)?.isBot) {
+    scheduleBotTurn(io, matchId, activePlayerId);
+  }
 
   const timer = setTimeout(
     guarded('turn', matchId, () => {
@@ -634,23 +727,31 @@ export function sweepMatchQueue(io: Server): void {
   const expired = expireStaleEntries(QUEUE_TIMEOUT * 1000);
   if (expired.length === 0) return;
 
+  // Group by bucket: everyone who timed out together was looking for the same
+  // game, so they get seated into one match with bots making up the numbers
+  // rather than each being sent away alone.
+  const parties = new Map<string, QueueEntry[]>();
   for (const entry of expired) {
+    const k = `${entry.mode}:${entry.target}:${entry.teamCount}`;
+    parties.set(k, [...(parties.get(k) ?? []), entry]);
+  }
+
+  for (const party of parties.values()) {
+    const live = party.filter((e) => getSessionByPlayerId(e.playerId)?.socketId);
+
     log().info({
       event: 'queue_timeout',
-      playerId: entry.playerId,
-      mode: entry.mode,
-      target: entry.target,
-      waitedMs: Date.now() - entry.queuedAt,
+      players: party.map((e) => e.playerId),
+      mode: party[0].mode,
+      target: party[0].target,
+      backfilled: live.length > 0 ? party[0].target - live.length : 0,
+      waitedMs: Date.now() - party[0].queuedAt,
     });
 
-    const session = getSessionByPlayerId(entry.playerId);
-    if (session?.socketId) {
-      io.to(session.socketId).emit('match_search_timeout', {
-        mode: entry.mode,
-        target: entry.target,
-        waitedMs: Date.now() - entry.queuedAt,
-      });
-    }
+    // Nobody left to play — nothing to do but drop them.
+    if (live.length === 0) continue;
+
+    startQuickMatch(io, live, party[0].target - live.length);
   }
 
   // Anyone still queued in a touched bucket needs a corrected count. Dedupe on
@@ -669,12 +770,12 @@ export function sweepMatchQueue(io: Server): void {
  * placement — there is no host and nothing to wait for, so a quick match skips
  * the waiting room entirely.
  */
-function startQuickMatch(io: Server, party: QueueEntry[]): void {
+function startQuickMatch(io: Server, party: QueueEntry[], botCount = 0): void {
   const [first, ...rest] = party;
   const mode = first.mode;
 
   const match = createRoom(first.playerId, first.displayName, {
-    maxPlayers: party.length,
+    maxPlayers: party.length + botCount,
     mode,
     teamCount: first.teamCount,
   });
@@ -682,13 +783,19 @@ function startQuickMatch(io: Server, party: QueueEntry[]): void {
 
   matchLog(match.id).info({
     event: 'match_created',
-    source: 'quick_match',
+    source: botCount > 0 ? 'quick_match_bots' : 'quick_match',
     mode,
-    maxPlayers: party.length,
+    maxPlayers: party.length + botCount,
+    bots: botCount,
   });
 
   for (const entry of rest) {
     joinRoom(match.id, entry.playerId, entry.displayName);
+  }
+
+  // Bots make up the numbers when a search timed out short of a full party.
+  for (let i = 0; i < botCount; i++) {
+    addBot(match.id);
   }
 
   if (mode === 'teams') autoBalanceTeams(match);
@@ -705,7 +812,9 @@ function startQuickMatch(io: Server, party: QueueEntry[]): void {
     return true;
   });
 
-  if (seated.length < MIN_PLAYERS) {
+  // Needs someone real to play it, and enough hulls on the board — bots count
+  // toward the second but never the first.
+  if (seated.length === 0 || match.players.size < MIN_PLAYERS) {
     // Put the survivors back in the queue rather than starting a dead match.
     for (const entry of seated) {
       const session = getSessionByPlayerId(entry.playerId);
@@ -790,7 +899,11 @@ function resolveRematch(io: Server, matchId: string): void {
   clearRematchTimer(matchId);
   const { accepted } = rematchTally(match);
 
-  if (accepted.length < MIN_PLAYERS) {
+  // Bots always accept, so "enough players" alone would happily restart a
+  // match with nothing but bots in it after the humans left.
+  const humansAccepted = accepted.some((id) => !match.players.get(id)?.isBot);
+
+  if (accepted.length < MIN_PLAYERS || !humansAccepted) {
     matchLog(matchId).info({ event: 'rematch_cancelled', accepted: accepted.length });
     match.rematch = undefined;
     io.to(matchId).emit('rematch_cancelled', {});
@@ -827,6 +940,7 @@ function resolveRematch(io: Server, matchId: string): void {
     syncPlayer(io, matchId, playerId);
   }
 
+  placeBots(io, matchId);
   startPlacementTimer(io, matchId);
 }
 
@@ -1100,6 +1214,56 @@ export function registerHandlers(io: Server, socket: Socket): void {
     }
   });
 
+  on('add_bot', (data: unknown) => {
+    const match = requireMatch(session, socket);
+    if (!match) return;
+
+    if (match.hostId !== session.id) {
+      emitError(socket, ErrorCode.NOT_HOST, 'Only the host can add bots');
+      return;
+    }
+
+    const skill: BotSkill =
+      isObject(data) && data.skill === 'rookie' ? 'rookie' : 'veteran';
+
+    const result = addBot(match.id, skill);
+    if (!result.ok) {
+      emitError(socket, result.error.code, result.error.message);
+      return;
+    }
+
+    matchLog(match.id).info({
+      event: 'bot_added',
+      playerId: result.data.id,
+      skill,
+      teamId: result.data.teamId,
+    });
+    broadcastRoster(match.id);
+  });
+
+  on('remove_bot', (data: unknown) => {
+    const match = requireMatch(session, socket);
+    if (!match) return;
+
+    if (match.hostId !== session.id) {
+      emitError(socket, ErrorCode.NOT_HOST, 'Only the host can remove bots');
+      return;
+    }
+    if (!isObject(data) || typeof data.playerId !== 'string') {
+      emitError(socket, ErrorCode.INVALID_PAYLOAD, 'Malformed event payload');
+      return;
+    }
+
+    const result = removeBot(match.id, data.playerId);
+    if (!result.ok) {
+      emitError(socket, result.error.code, result.error.message);
+      return;
+    }
+
+    matchLog(match.id).info({ event: 'bot_removed', playerId: data.playerId });
+    broadcastRoster(match.id);
+  });
+
   on('start_game', () => {
     if (!requireMatch(session, socket)) return;
 
@@ -1117,7 +1281,14 @@ export function registerHandlers(io: Server, socket: Socket): void {
       shipDefs: SHIP_DEFINITIONS,
     });
 
+    placeBots(io, match.id);
     startPlacementTimer(io, match.id);
+
+    // An all-bot roster is ready the moment placement opens.
+    if ([...match.players.values()].every((p) => p.placementReady)) {
+      clearPlacementTimer(match.id);
+      transitionToCombat(io, match.id);
+    }
   });
 
   // Streamed while a teammate is still arranging their fleet. Deliberately

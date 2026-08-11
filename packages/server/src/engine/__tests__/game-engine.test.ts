@@ -5,6 +5,8 @@ import {
   checkElimination,
   checkGameOver,
   autoPlaceShips,
+  buildTurnOrder,
+  alliesOf,
 } from '../game-engine.js';
 import {
   type MatchState,
@@ -12,6 +14,7 @@ import {
   type Ship,
   type ShipPlacement,
   type MatchSettings,
+  type TeamId,
   SHIP_DEFINITIONS,
   BOARD_SIZE,
   MAX_PLAYERS,
@@ -372,6 +375,197 @@ describe('free-for-all with more than two players', () => {
     const result = processShot(state, 'p1', 8, 8);
     expect(result.ok).toBe(true);
     if (result.ok) expect(result.data.results).toHaveLength(0);
+  });
+});
+
+describe('team mode', () => {
+  function makeTeamMatch(players: PlayerState[], overrides: Partial<MatchState> = {}) {
+    return makeMatch(players, {
+      settings: { ...defaultSettings, mode: 'teams', maxPlayers: 4 },
+      ...overrides,
+    });
+  }
+
+  function teamPlayer(id: string, teamId: TeamId, ships: Ship[], overrides = {}) {
+    return makePlayer(id, ships, { teamId, ...overrides });
+  }
+
+  it('does not damage a teammate', () => {
+    const a1 = teamPlayer('a1', 'A', [makeShip('Patrol Boat', [[1, 1], [1, 2]])]);
+    const a2 = teamPlayer('a2', 'A', [makeShip('Patrol Boat', [[4, 4], [4, 5]])]);
+    const b1 = teamPlayer('b1', 'B', [makeShip('Patrol Boat', [[9, 9], [9, 8]])]);
+    const state = makeTeamMatch([a1, a2, b1]);
+
+    const result = processShot(state, 'a1', 4, 4);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    expect(result.data.results).toHaveLength(0);
+    expect(state.players.get('a2')!.ships[0].hits).toHaveLength(0);
+    expect(state.players.get('a1')!.misses).toBe(1);
+  });
+
+  it('damages an opponent sharing a cell with a teammate', () => {
+    // The ally and the enemy both occupy 4,4 — only the enemy takes the hit.
+    const a1 = teamPlayer('a1', 'A', [makeShip('Patrol Boat', [[1, 1], [1, 2]])]);
+    const a2 = teamPlayer('a2', 'A', [makeShip('Patrol Boat', [[4, 4], [4, 5]])]);
+    const b1 = teamPlayer('b1', 'B', [makeShip('Patrol Boat', [[4, 4], [5, 4]])]);
+    const state = makeTeamMatch([a1, a2, b1]);
+
+    const result = processShot(state, 'a1', 4, 4);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    expect(result.data.results).toHaveLength(1);
+    expect(result.data.results[0].targetPlayerId).toBe('b1');
+    expect(state.players.get('a2')!.ships[0].hits).toHaveLength(0);
+  });
+
+  it('rejects a cell a teammate already fired at', () => {
+    const a1 = teamPlayer('a1', 'A', [makeShip('Patrol Boat', [[1, 1], [1, 2]])]);
+    const a2 = teamPlayer('a2', 'A', [makeShip('Patrol Boat', [[2, 1], [2, 2]])]);
+    const b1 = teamPlayer('b1', 'B', [makeShip('Patrol Boat', [[9, 9], [9, 8]])]);
+    const state = makeTeamMatch([a1, a2, b1]);
+    state.shots.push({ x: 6, y: 6, playerId: 'a2', results: [], turnNumber: 1, timestamp: 0 });
+
+    const result = processShot(state, 'a1', 6, 6);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.code).toBe('ALREADY_FIRED');
+      expect(result.error.message).toContain('team');
+    }
+  });
+
+  it('allows a cell an opponent already fired at', () => {
+    const a1 = teamPlayer('a1', 'A', [makeShip('Patrol Boat', [[1, 1], [1, 2]])]);
+    const b1 = teamPlayer('b1', 'B', [makeShip('Patrol Boat', [[9, 9], [9, 8]])]);
+    const state = makeTeamMatch([a1, b1]);
+    state.shots.push({ x: 6, y: 6, playerId: 'b1', results: [], turnNumber: 1, timestamp: 0 });
+
+    expect(processShot(state, 'a1', 6, 6).ok).toBe(true);
+  });
+
+  it('keeps per-player shot scoping in a free-for-all', () => {
+    // The team-scoped rule must not leak into ffa: two rivals may both fire
+    // at the same cell.
+    const p1 = makePlayer('p1', [makeShip('Patrol Boat', [[1, 1], [1, 2]])]);
+    const p2 = makePlayer('p2', [makeShip('Patrol Boat', [[9, 9], [9, 8]])]);
+    const state = makeMatch([p1, p2]);
+    state.shots.push({ x: 6, y: 6, playerId: 'p2', results: [], turnNumber: 1, timestamp: 0 });
+
+    expect(processShot(state, 'p1', 6, 6).ok).toBe(true);
+  });
+
+  it('runs on while both sides have a survivor', () => {
+    const state = makeTeamMatch([
+      teamPlayer('a1', 'A', [makeShip('Patrol Boat', [[1, 1], [1, 2]])]),
+      teamPlayer('a2', 'A', [], { alive: false }),
+      teamPlayer('b1', 'B', [makeShip('Patrol Boat', [[9, 9], [9, 8]])]),
+      teamPlayer('b2', 'B', [], { alive: false }),
+    ]);
+    expect(checkGameOver(state)).toBeNull();
+  });
+
+  it('awards the win to every survivor on the last side standing', () => {
+    const state = makeTeamMatch([
+      teamPlayer('a1', 'A', [makeShip('Patrol Boat', [[1, 1], [1, 2]])], { hits: 3 }),
+      teamPlayer('a2', 'A', [makeShip('Patrol Boat', [[2, 1], [2, 2]])], { hits: 7 }),
+      teamPlayer('b1', 'B', [], { alive: false, hits: 12 }),
+      teamPlayer('b2', 'B', [], { alive: false, hits: 1 }),
+    ]);
+
+    const result = checkGameOver(state);
+    expect(result).not.toBeNull();
+    expect(result!.winnerTeamId).toBe('A');
+    expect(result!.winners.sort()).toEqual(['a1', 'a2']);
+    // Both winners outrank the losing side's top scorer despite fewer hits.
+    expect(result!.rankings.slice(0, 2).map((r) => r.playerId)).toEqual(['a2', 'a1']);
+    expect(result!.rankings[2].playerId).toBe('b1');
+  });
+
+  it('still ends when a whole side is wiped out by one shot', () => {
+    const a1 = teamPlayer('a1', 'A', [makeShip('Patrol Boat', [[1, 1], [1, 2]])]);
+    const b1 = teamPlayer('b1', 'B', [makeShip('Patrol Boat', [[7, 7], [7, 8]], [[7, 8]])]);
+    const b2 = teamPlayer('b2', 'B', [makeShip('Patrol Boat', [[7, 7], [6, 7]], [[6, 7]])]);
+    const state = makeTeamMatch([a1, b1, b2]);
+
+    const shot = processShot(state, 'a1', 7, 7);
+    expect(shot.ok).toBe(true);
+    if (shot.ok) expect(shot.data.eliminatedPlayers.sort()).toEqual(['b1', 'b2']);
+
+    const result = checkGameOver(state);
+    expect(result!.winnerTeamId).toBe('A');
+    expect(result!.winners).toEqual(['a1']);
+  });
+
+  it('reports allies, and nobody in a free-for-all', () => {
+    const state = makeTeamMatch([
+      teamPlayer('a1', 'A', []),
+      teamPlayer('a2', 'A', []),
+      teamPlayer('b1', 'B', []),
+    ]);
+    expect(alliesOf(state, 'a1')).toEqual(['a2']);
+    expect(alliesOf(state, 'b1')).toEqual([]);
+
+    const ffa = makeMatch([makePlayer('p1', []), makePlayer('p2', [])]);
+    expect(alliesOf(ffa, 'p1')).toEqual([]);
+  });
+});
+
+describe('buildTurnOrder', () => {
+  // Identity shuffle keeps the assertions about interleaving deterministic.
+  const noShuffle = <T,>(arr: T[]): T[] => [...arr];
+
+  function sides(ids: string[], players: PlayerState[]): string {
+    return ids.map((id) => players.find((p) => p.id === id)!.teamId).join('');
+  }
+
+  it('alternates sides in an even team match', () => {
+    const players = [
+      makePlayer('a1', [], { teamId: 'A' }),
+      makePlayer('a2', [], { teamId: 'A' }),
+      makePlayer('b1', [], { teamId: 'B' }),
+      makePlayer('b2', [], { teamId: 'B' }),
+    ];
+    const order = buildTurnOrder(players, 'teams', noShuffle);
+
+    expect(order).toEqual(['a1', 'b1', 'a2', 'b2']);
+    expect(sides(order, players)).toBe('ABAB');
+  });
+
+  it('alternates as long as it can with uneven sides', () => {
+    const players = [
+      makePlayer('a1', [], { teamId: 'A' }),
+      makePlayer('a2', [], { teamId: 'A' }),
+      makePlayer('a3', [], { teamId: 'A' }),
+      makePlayer('b1', [], { teamId: 'B' }),
+    ];
+    const order = buildTurnOrder(players, 'teams', noShuffle);
+
+    expect(order).toHaveLength(4);
+    expect(sides(order, players)).toBe('ABAA');
+  });
+
+  it('includes every player exactly once', () => {
+    const players = Array.from({ length: 6 }, (_, i) =>
+      makePlayer(`p${i}`, [], { teamId: i % 2 === 0 ? 'A' : 'B' }),
+    );
+    const order = buildTurnOrder(players, 'teams');
+    expect([...order].sort()).toEqual(players.map((p) => p.id).sort());
+  });
+
+  it('falls back to a plain order when everyone is on one side', () => {
+    const players = [
+      makePlayer('a1', [], { teamId: 'A' }),
+      makePlayer('a2', [], { teamId: 'A' }),
+    ];
+    expect([...buildTurnOrder(players, 'teams')].sort()).toEqual(['a1', 'a2']);
+  });
+
+  it('covers the whole field in a free-for-all', () => {
+    const players = Array.from({ length: 5 }, (_, i) => makePlayer(`p${i}`, []));
+    const order = buildTurnOrder(players, 'ffa');
+    expect([...order].sort()).toEqual(players.map((p) => p.id).sort());
   });
 });
 

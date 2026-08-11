@@ -14,6 +14,9 @@ import {
   type MatchSettings,
   SHIP_DEFINITIONS,
   BOARD_SIZE,
+  MAX_PLAYERS,
+  TOTAL_SHIP_CELLS,
+  boardSizeForPlayers,
 } from '@battleship/shared';
 
 function makeShip(type: string, cells: [number, number][], hits: [number, number][] = []): Ship {
@@ -245,6 +248,139 @@ describe('checkGameOver', () => {
     const state = makeMatch([p1, p2]);
 
     expect(checkGameOver(state)).toBeNull();
+  });
+});
+
+describe('boardSizeForPlayers', () => {
+  it('keeps the classic 10x10 for a duel', () => {
+    expect(boardSizeForPlayers(2)).toBe(10);
+  });
+
+  it('widens to 12x12 for 3-4 captains', () => {
+    expect(boardSizeForPlayers(3)).toBe(12);
+    expect(boardSizeForPlayers(4)).toBe(12);
+  });
+
+  it('widens to 15x15 for 5-6 captains', () => {
+    expect(boardSizeForPlayers(5)).toBe(15);
+    expect(boardSizeForPlayers(6)).toBe(15);
+  });
+
+  it('never shrinks below the 2-player board', () => {
+    expect(boardSizeForPlayers(1)).toBe(10);
+  });
+
+  it('leaves room for every fleet at max capacity', () => {
+    // 6 players x 17 cells must be a sane fraction of the board, otherwise
+    // overlaps stop being a fun surprise and become the default.
+    const size = boardSizeForPlayers(MAX_PLAYERS);
+    const density = (MAX_PLAYERS * TOTAL_SHIP_CELLS) / (size * size);
+    expect(density).toBeLessThan(0.5);
+  });
+});
+
+describe('free-for-all with more than two players', () => {
+  it('resolves one shot against several players at once', () => {
+    // All three opponents have a ship on 4,4 — the shared-ocean case that
+    // only exists above two players.
+    const p1 = makePlayer('p1', [makeShip('Patrol Boat', [[1, 1], [1, 2]])]);
+    const p2 = makePlayer('p2', [makeShip('Patrol Boat', [[4, 4], [4, 5]])]);
+    const p3 = makePlayer('p3', [makeShip('Destroyer', [[4, 4], [5, 4], [6, 4]])]);
+    const p4 = makePlayer('p4', [makeShip('Submarine', [[4, 4], [4, 3], [4, 2]])]);
+    const state = makeMatch([p1, p2, p3, p4]);
+
+    const result = processShot(state, 'p1', 4, 4);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    expect(result.data.results).toHaveLength(3);
+    expect(result.data.results.every((r) => r.hit)).toBe(true);
+    expect(result.data.results.map((r) => r.targetPlayerId).sort()).toEqual(['p2', 'p3', 'p4']);
+    // One credited hit per ship struck.
+    expect(state.players.get('p1')!.hits).toBe(3);
+    expect(state.players.get('p1')!.misses).toBe(0);
+  });
+
+  it('eliminates several players from a single shot', () => {
+    // Both opponents are one cell from losing their last ship.
+    const p1 = makePlayer('p1', [makeShip('Patrol Boat', [[1, 1], [1, 2]])]);
+    const p2 = makePlayer('p2', [makeShip('Patrol Boat', [[7, 7], [7, 8]], [[7, 8]])]);
+    const p3 = makePlayer('p3', [makeShip('Patrol Boat', [[7, 7], [6, 7]], [[6, 7]])]);
+    const state = makeMatch([p1, p2, p3]);
+
+    const result = processShot(state, 'p1', 7, 7);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    expect(result.data.results.every((r) => r.sunk)).toBe(true);
+    expect(result.data.eliminatedPlayers.sort()).toEqual(['p2', 'p3']);
+    expect(state.players.get('p2')!.alive).toBe(false);
+    expect(state.players.get('p3')!.alive).toBe(false);
+  });
+
+  it('does not end the match while two of six remain', () => {
+    const players = Array.from({ length: 6 }, (_, i) =>
+      makePlayer(`p${i + 1}`, [makeShip('Patrol Boat', [[i + 1, 1], [i + 1, 2]])], {
+        alive: i < 2,
+      }),
+    );
+    expect(checkGameOver(makeMatch(players))).toBeNull();
+  });
+
+  it('declares the last captain standing out of six', () => {
+    const players = Array.from({ length: 6 }, (_, i) =>
+      makePlayer(`p${i + 1}`, [makeShip('Patrol Boat', [[i + 1, 1], [i + 1, 2]])], {
+        alive: i === 3,
+        hits: i,
+      }),
+    );
+    const result = checkGameOver(makeMatch(players));
+
+    expect(result).not.toBeNull();
+    expect(result!.winnerId).toBe('p4');
+    expect(result!.rankings).toHaveLength(6);
+    // Survivor ranks first regardless of hit count.
+    expect(result!.rankings[0].playerId).toBe('p4');
+    expect(result!.rankings[0].eliminated).toBe(false);
+    expect(result!.rankings.slice(1).every((r) => r.eliminated)).toBe(true);
+  });
+
+  it('ranks eliminated players by hits, then by fewest misses', () => {
+    const state = makeMatch([
+      makePlayer('winner', [makeShip('Patrol Boat', [[1, 1], [1, 2]])], { hits: 1 }),
+      makePlayer('sharp', [], { alive: false, hits: 5, misses: 2 }),
+      makePlayer('sprayer', [], { alive: false, hits: 5, misses: 9 }),
+      makePlayer('quiet', [], { alive: false, hits: 1, misses: 1 }),
+    ]);
+
+    const result = checkGameOver(state);
+    expect(result!.rankings.map((r) => r.playerId)).toEqual([
+      'winner',
+      'sharp',
+      'sprayer',
+      'quiet',
+    ]);
+  });
+
+  it('skips eliminated players when resolving hits', () => {
+    // A dead player's un-sunk ships are wreckage; shots pass through them.
+    const p1 = makePlayer('p1', [makeShip('Patrol Boat', [[1, 1], [1, 2]])]);
+    const dead = makePlayer('p2', [makeShip('Patrol Boat', [[8, 8], [8, 9]])], { alive: false });
+    const state = makeMatch([p1, dead]);
+
+    const result = processShot(state, 'p1', 8, 8);
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.data.results).toHaveLength(0);
+  });
+});
+
+describe('autoPlaceShips on larger boards', () => {
+  it('fills every board size the player counts can produce', () => {
+    for (const size of [10, 12, 15]) {
+      const placements = autoPlaceShips(size, []);
+      expect(placements).toHaveLength(SHIP_DEFINITIONS.length);
+      expect(validatePlacement(size, placements).ok).toBe(true);
+    }
   });
 });
 

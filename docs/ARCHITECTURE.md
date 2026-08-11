@@ -164,6 +164,8 @@ export function getPlayerView(matchId: string, playerId: string): PlayerView | n
 
 **Ally intel** is the one deliberate widening, confined to a single block that adds `allyShips`, gated three ways: teams mode, the viewer has a team, **and the viewer is alive**. That last condition stops an eliminated player becoming an intel channel for whoever is sitting next to them. Spectators always receive `allyShips: []`.
 
+The same rule governs `ally_placement` during placement (see below): it is sent to living teammates' sockets individually, never to the match room.
+
 Clients apply ally damage incrementally from `shot_result`, so the full ally view is rebuilt only on events that already carry a `state_sync`.
 
 Match state is roughly 5–10KB per match with full shot history. A server restart loses live matches.
@@ -461,6 +463,7 @@ Prometheus + Grafana. Metrics: connection count (gauge), match creation rate, ma
 | Modes | Free-for-all (last captain standing), teams (last fleet standing) |
 | Matchmaking | Private rooms with invite codes, quick match queue with 60s timeout |
 | Match clock | Optional 5/10 minute cap; most hits wins, totalled per side in teams |
+| Team placement | Allies see each other's fleets as they place, with overlaps flagged |
 | Spectating | Eliminated players spectate; no live ship data reaches them |
 | Rematch | Vote-based, window shortens on majority |
 | Disconnection | 30s reconnect window, phase-aware; rejoin as spectator after elimination |
@@ -476,8 +479,7 @@ Prometheus + Grafana. Metrics: connection count (gauge), match creation rate, ma
 |-----|------|
 | Persistence | A restart loses live matches |
 | Auth / profiles | Anonymous sessions only, so no history or skill rating |
-| Rate limiting | `RATE_LIMITED` is defined and unused; nothing throttles a chatty client |
-| Live team placement | Allies can't see each other while placing, so a 2v2 can stack fleets |
+| Rate limiting | `RATE_LIMITED` is defined and unused. `placement_preview` has its own interval guard; nothing else throttles a chatty client |
 | Mobile layout | The board scales, but the UI targets desktop and touch is unhandled |
 | Multi-team | Two fleets only; no 2v2v2 |
 | Open spectating | Only eliminated players can watch; no spectate-from-a-link |
@@ -485,8 +487,6 @@ Prometheus + Grafana. Metrics: connection count (gauge), match creation rate, ma
 | CDN | Not configured |
 
 ## Planned
-
-**Live team placement.** Allies see each other's ships as they place, so a 2v2 can spread out instead of accidentally stacking on the same cells.
 
 **Mobile and touch.** Tap-to-place with an explicit rotate control, drag-to-aim, and a layout that reflows below the board rather than beside it.
 

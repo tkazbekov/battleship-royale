@@ -72,7 +72,8 @@ All players place ships at the same time.
 - Selected ship follows the mouse cursor. Click to place. Press **spacebar** to rotate between horizontal and vertical orientation before placing
 - Client sends final ship positions to server
 - Server validates: all ships placed, correct sizes, within bounds, no self-overlap
-- If timer expires and a player hasn't placed all ships: **server auto-places remaining ships randomly**
+- If timer expires and a player hasn't placed all ships: **server auto-places remaining ships randomly**, preferring cells a teammate isn't using. Preference only — a crowded board still resolves rather than failing
+- In teams mode, placements stream to teammates as they're made (see Team rules)
 - Once all players have valid placements (or timer expires), combat begins
 
 **State:** `placing` → transitions to `combat` when all placements confirmed.
@@ -100,7 +101,8 @@ Players take turns firing one shot at the shared board.
 ### Team rules
 
 - **No friendly fire.** You never damage yourself, and you never damage your own side. A shot landing on a teammate's cell is a plain miss; if an enemy also occupies that cell, only the enemy takes the hit.
-- **Shared intel.** You see your teammates' full fleets — positions, damage and all — and their shots appear on your combat board.
+- **Shared intel.** You see your teammates' full fleets — positions, damage and all — and their shots appear on your combat board. This starts during placement: allies appear on your board as they put ships down, dashed while provisional and solid once they submit.
+- **Overlapping an ally is allowed but flagged.** Stacking fleets means one enemy shot damages both of you, so overlapping cells are highlighted and the ship tray warns — but the placement stands. Only your own ships still can't overlap.
 - **Shared shot map.** The duplicate-shot rule spans the team. Firing at a cell an ally already took is rejected, because with shared intel it would burn a turn on information the team already has.
 - **Shared fate.** The match ends when one side has no captains left, and every survivor on that side wins.
 
@@ -315,6 +317,7 @@ interface PublicPlayerInfo {
 | `set_team` | `{ teamId: 'A' \| 'B' }` | waiting (teams only) |
 | `auto_balance_teams` | `{}` | waiting (host only, teams only) |
 | `start_game` | `{}` | waiting (host only) |
+| `placement_preview` | `{ ships: ShipPlacement[] }` | placing (teams only, throttled) |
 | `place_ships` | `{ ships: ShipPlacement[] }` | placing |
 | `fire_shot` | `{ x, y }` | combat |
 | `rejoin_match` | `{ matchId }` | any |
@@ -339,6 +342,7 @@ interface PublicPlayerInfo {
 | `roster_updated` | `{ players }` | waiting (after a team change) |
 | `placement_started` | `{ boardSize, timeLimit, shipDefs }` | placing |
 | `player_ready` | `{ playerId }` | placing |
+| `ally_placement` | `{ playerId, ships, confirmed }` | placing (to living teammates only) |
 | `combat_started` | `{ turnOrder, activePlayerId, turnTimeLimit, turnEndsAt, matchEndsAt }` | placing → combat |
 | `state_sync` | `PlayerView` | on rejoin, combat start, elimination, rematch |
 | `shot_result` | `Shot` — `{ x, y, playerId, results, turnNumber, timestamp }` | combat |

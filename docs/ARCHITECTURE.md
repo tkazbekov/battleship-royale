@@ -174,6 +174,20 @@ Clients apply ally damage incrementally from `shot_result`, so the full ally vie
 
 Match state is roughly 5–10KB per match with full shot history. A server restart loses live matches.
 
+### Client input
+
+Two pointer models, one code path.
+
+A **fine pointer** hovers to preview and clicks to commit — the original behaviour, unchanged.
+
+A **coarse pointer** has no hover, so the first tap stands in for it: it aims and shows the preview, and only a second tap on the same cell commits. Tapping elsewhere re-aims rather than committing. `resolveTap` (`src/tap.ts`) is the whole decision, shared by placement and combat and unit tested.
+
+The guard earns its place in combat: a cell is ~22px on a 390px-wide phone, half the 44px touch guidance, and firing can't be undone. In placement the aim tap sets the existing `hoverCell`, so the ghost, bounds check and ally-overlap warning all work with no extra state.
+
+`useCoarsePointer` tracks the `pointerType` of the last `pointerdown` rather than querying device capabilities, so a touchscreen laptop follows whichever input the player just used instead of being locked into touch mode permanently.
+
+The combat aim is tagged with the turn it was taken on and derived rather than cleared in an effect, so it can't survive into a later turn and fire at a cell chosen minutes ago.
+
 ---
 
 ## Game State Flow
@@ -370,7 +384,7 @@ Per socket, not per client: someone opening many connections gets many buckets. 
 
 ## Testing
 
-**Unit (`pnpm test`).** GameEngine and the matchmaking queue. No server, no mocking. 81 tests.
+**Unit (`pnpm test`).** Server: GameEngine, matchmaking queue, rate limiter. Client: the tap resolver. No server process, no mocking. 86 tests across both packages.
 
 **Smoke (`pnpm smoke:ci`).** `scripts/smoke/` drives a real server over Socket.IO, one client per player, playing whole matches out. `run.mjs` owns the server lifecycle. `pnpm smoke` targets an already-running server on 3001 for local iteration.
 
@@ -401,6 +415,12 @@ MatchmakingQueue
 ├── modes and party sizes in separate buckets
 ├── cancel / disconnect removes
 └── expiry across all buckets
+
+resolveTap (client)          # what a tap on a cell should do
+├── fine pointer → always commits (hover already previewed)
+├── coarse, nothing aimed → aim
+├── coarse, same cell again → commit
+└── coarse, different cell → re-aim, never fire
 
 RateLimiter                  # injected clock, so these assert arithmetic
 ├── full burst allowed, next denied
@@ -496,6 +516,7 @@ Prometheus + Grafana. Metrics: connection count (gauge), match creation rate, ma
 | Observability | Structured JSON to stdout and a rotating file, flushed on crash |
 | Error handling | Every socket event and timer callback behind a boundary |
 | Rate limiting | Token bucket per socket, env-tunable |
+| Touch / mobile | Two-stage tap, 44px targets, safe areas, no iOS focus zoom |
 | CI | Lint, unit tests, build, smoke tests on every push |
 | Persistence | None — in-memory only |
 
@@ -506,7 +527,7 @@ Prometheus + Grafana. Metrics: connection count (gauge), match creation rate, ma
 | Persistence | A restart loses live matches |
 | Auth / profiles | Anonymous sessions only, so no history or skill rating |
 | Connection flooding | Limiting is per socket, so opening many connections multiplies the budget. Needs per-IP limits and a trustworthy client address |
-| Mobile layout | The board scales, but the UI targets desktop and touch is unhandled |
+| Real-device testing | Touch support is built and unit tested, but has only been exercised in a desktop browser — never on actual hardware |
 | Multi-team | Two fleets only; no 2v2v2 |
 | Open spectating | Only eliminated players can watch; no spectate-from-a-link |
 | Drain mode | Deploys kill live matches |
@@ -514,7 +535,7 @@ Prometheus + Grafana. Metrics: connection count (gauge), match creation rate, ma
 
 ## Planned
 
-**Mobile and touch.** Tap-to-place with an explicit rotate control, drag-to-aim, and a layout that reflows below the board rather than beside it.
+**Drag to place.** Touch currently aims with a tap; dragging a ship from the tray onto the board would feel more direct, at the cost of a gesture layer the two-stage tap doesn't need.
 
 **Per-IP connection limiting.** Per-socket buckets don't stop someone opening many sockets. Needs a connection-rate guard and a concurrent-socket cap keyed on the client address — which means trusting `X-Forwarded-For` behind nginx and refusing to trust it otherwise, so it needs a `TRUST_PROXY` flag to be more than theatre.
 

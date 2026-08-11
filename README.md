@@ -12,6 +12,8 @@ Board scales with the field: 10×10 for a duel, 12×12 at 3–4, 15×15 at 5–6
 
 Eliminated players stay on as spectators. A finished match opens a rematch vote. The host can set a 5- or 10-minute match clock — most hits takes it if time runs out.
 
+Plays on a phone: on touch the first tap aims and shows the preview, a second tap on the same cell commits, so a stray thumb can't spend your turn.
+
 ## Quick Start
 
 ```bash
@@ -72,7 +74,7 @@ The game engine is pure functions, tested without networking. Teams aren't a for
 
 ## Testing
 
-**`pnpm test`** — 81 unit tests. Engine and matchmaking queue, no server, no mocking.
+**`pnpm test`** — 86 unit tests across both packages. Server engine, matchmaking queue and rate limiter; client tap resolver. No server process, no mocking.
 
 **`pnpm smoke:ci`** — [`scripts/smoke/`](scripts/smoke) drives a real server over Socket.IO, one client per player, playing whole matches out. Covers the event protocol, turn flow, reconnection, and ship privacy as it goes over the wire.
 

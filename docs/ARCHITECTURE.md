@@ -61,7 +61,8 @@ battleship-royale/
 │   │   │   ├── matchmaking.ts    # quick match queue
 │   │   │   ├── state-manager.ts  # in-memory match store, getPlayerView()
 │   │   │   ├── handlers.ts       # socket event handlers (all game actions)
-│   │   │   ├── timers.ts         # turn + placement + rematch timer management
+│   │   │   ├── logger.ts         # pino — stdout + rotating file, crash-safe
+│   │   │   ├── timers.ts         # turn, placement, rematch and match-clock timers
 │   │   │   └── engine/
 │   │   │       ├── game-engine.ts              # pure game logic functions
 │   │   │       └── __tests__/game-engine.test.ts
@@ -368,13 +369,19 @@ Turn timers and placement timers are **server-authoritative**. The server owns a
 
 When a timed phase starts (placement, new turn), the server creates a `setTimeout` for the configured duration. If the player acts before the timer fires, the timeout is cleared. If the timer fires, the server executes the auto-action (auto-place remaining ships, or auto-fire a random valid cell). Timer handles are stored per-match and cleaned up on match end or player disconnection.
 
+Four independent timer slots per match — turn, placement, rematch deadline, and the whole-match clock — with `clearMatchTimers()` clearing all of them when a match ends.
+
 ```typescript
 // timers.ts — timer handles stored per-match, separate from game logic
 export function setTurnTimer(matchId: string, timer: ReturnType<typeof setTimeout>): void;
 export function clearTurnTimer(matchId: string): void;
 export function setPlacementTimer(matchId: string, timer: ReturnType<typeof setTimeout>): void;
 export function clearPlacementTimer(matchId: string): void;
-export function clearMatchTimers(matchId: string): void;  // clears both
+export function setRematchTimer(matchId: string, timer: ReturnType<typeof setTimeout>): void;
+export function clearRematchTimer(matchId: string): void;
+export function setMatchTimer(matchId: string, timer: ReturnType<typeof setTimeout>): void;
+export function clearMatchTimer(matchId: string): void;
+export function clearMatchTimers(matchId: string): void;  // clears all four
 
 // handlers.ts — creates and manages timers during gameplay
 function startTurnTimer(io: Server, matchId: string) {
@@ -411,6 +418,7 @@ NTP adds a lot of complexity (multiple round trips, statistical filtering, drift
 
 - **Event loop delay:** If `setTimeout` fires slightly late (typically <10ms under normal load), the delay is imperceptible.
 - **Late shot vs. auto-fire race:** If a player's shot arrives at the server milliseconds after the auto-fire timer triggers, the server processes whichever it handles first. In practice, the auto-fire wins and the late shot is rejected with `NOT_YOUR_TURN`. This is a deliberate "server wins" design — no ambiguity.
+- **Rejected shots keep their timer.** The turn timer is cleared only once a shot is *accepted*. Clearing it before validation meant firing at an already-taken cell handed that player unlimited time, and a match could freeze outright if they then stopped playing.
 - **Disconnected player:** Their turn timer is not started. The server immediately skips to the next player.
 - **Reconnecting during someone else's turn:** The client receives `turnEndsAt` in the full state resync and picks up the countdown mid-flight.
 
@@ -566,18 +574,26 @@ The game server publishes match events to the broker alongside state changes. Co
 
 ## Observability
 
-### MVP Implementation
+### Current Implementation
 
-Structured JSON logging for all match lifecycle events:
+Structured JSON logging via `pino` (`packages/server/src/logger.ts`). One `event` field per line, a child logger binding `matchId` for anything match-scoped:
 
 ```json
-{"level":"info","event":"match_created","matchId":"abc123","players":2,"boardSize":10,"timestamp":"..."}
-{"level":"info","event":"shot_fired","matchId":"abc123","playerId":"p1","x":3,"y":7,"hit":true,"timestamp":"..."}
-{"level":"info","event":"player_disconnected","matchId":"abc123","playerId":"p2","timestamp":"..."}
-{"level":"info","event":"match_finished","matchId":"abc123","winner":"p1","turns":24,"duration":187,"timestamp":"..."}
+{"level":"info","timestamp":"...","matchId":"abc123","event":"match_created","hostId":"p1","mode":"ffa","maxPlayers":4}
+{"level":"info","timestamp":"...","matchId":"abc123","event":"shot_fired","playerId":"p1","x":3,"y":7,"hit":true,"hits":2,"turnNumber":9}
+{"level":"warn","timestamp":"...","event":"action_rejected","code":"ALREADY_FIRED","playerId":"p2","matchId":"abc123"}
+{"level":"info","timestamp":"...","matchId":"abc123","event":"match_finished","winner":"p1","winners":["p1"],"reason":"elimination","turns":24,"shots":91,"durationSec":187}
 ```
 
-This gives us a complete audit trail of every match. Even without a log aggregation service, you can grep through logs to debug issues or analyze gameplay patterns.
+A whole match reconstructs from `match_created` through `match_finished`; `match_finished` alone carries the winner, reason, turn count, shot count and duration.
+
+**Destinations.** stdout, so `docker logs` and CI see everything, plus a rotating file (daily, 20MB cap, 14 files retained) under `LOG_DIR`. Tunable with `LOG_LEVEL`, `LOG_ROTATION_SIZE`, `LOG_RETENTION_FILES`.
+
+**Why in-process streams, not pino transports.** pino's worker-thread transports are faster under load but can lose whatever is still buffered when the process dies — which defeats the entire point of writing a file for crash forensics. Both destinations are in-process SonicBoom streams instead, so `flushSync()` is available and the fatal handler can actually get the last lines onto disk. Verified: `SIGKILL` mid-match loses nothing.
+
+**Crash paths.** `uncaughtException` and `unhandledRejection` log `fatal`, flush, and exit 1. `SIGTERM`/`SIGINT` log, close the server, flush, and exit 0, with a 5s cap so a stuck client can't hang a deploy.
+
+**In Docker,** `/app/logs` is created and chowned before the image drops to `USER node`, and mounted as a named volume so logs outlive a crashed container.
 
 ### Production Observability
 
@@ -655,7 +671,17 @@ flowchart TD
 - **Errors are private.** Sent only to the player who caused them, never broadcast to the room. Other players don't need to know someone tried an invalid move.
 - **Errors are non-destructive.** They never change game state. A rejected shot doesn't consume a turn or advance the game.
 - **GameEngine returns discriminated unions.** Every engine function returns `{ ok: true, data: T } | { ok: false, error: GameError }`. No thrown exceptions for expected validation failures.
-- **Unexpected errors** (null match state, missing player in map) are caught at the connection layer, logged at error level with full context, and the client receives a generic `INTERNAL_ERROR`. These indicate bugs and should trigger investigation.
+- **Unexpected errors** (null match state, missing player in map) are caught at the connection layer, logged at `error` with full context — event name, player, match — and the client receives a generic `INTERNAL_ERROR`. These indicate bugs and should trigger investigation.
+
+### The Error Boundary
+
+Every client event is registered through `safeOn()` in `handlers.ts`, and every `setTimeout` callback through `guarded()`. Both catch, log, and carry on.
+
+The timer wrapper matters more than it looks. A socket handler that throws at least has a connection to answer on; a timer callback has nothing. Turn expiry, placement auto-fill, the rematch deadline and the reconnect window all fire detached from any socket, so before this an exception in any of them was an `uncaughtException` that killed the process and every live match on it.
+
+**Rejected actions are not errors.** A player firing out of turn is normal traffic and logs at `warn` with its `ErrorCode`. `error` is reserved for thrown exceptions, so the level genuinely means "a bug ran here."
+
+A rejected shot also never consumes the turn or stops the turn timer — see the timer section above.
 
 See [Error Codes Reference](./error-codes.md) for the complete list of error codes.
 
@@ -667,7 +693,7 @@ See [Error Codes Reference](./error-codes.md) for the complete list of error cod
 
 **Unit tests (`pnpm test`, runs in CI).** The `GameEngine` pure functions plus the matchmaking queue. No server, no mocking, no I/O — feed in a state, assert on the result. This is where correctness matters most: a bug in hit detection, turn order, or a win condition breaks the game outright.
 
-**Smoke tests (`pnpm smoke`, needs a live server).** Scripts in `scripts/smoke/` drive a running server over real Socket.IO connections, one client per player, and play whole matches to completion.
+**Smoke tests (`pnpm smoke:ci`, also runs in CI).** Scripts in `scripts/smoke/` drive a real server over Socket.IO, one client per player, and play whole matches to completion. `run.mjs` owns the server lifecycle — spawn, poll `/health`, run the suites, always tear down — so CI needs no orchestration. `pnpm smoke` targets an already-running server on 3001 for faster local iteration.
 
 ### Why both
 
@@ -675,7 +701,7 @@ The engine tests can't see the protocol. Everything interesting that isn't a pur
 
 That's not hypothetical — the smoke tests are what caught `fire_shot` clearing the turn timer before validating the shot, which let a player freeze a match by firing at an already-taken cell. Every unit test passed the whole time.
 
-They're kept out of `pnpm test` because they need a server on port 3001, and CI's unit run should stay hermetic.
+They're kept out of `pnpm test` so the unit run stays hermetic, but they are a CI step of their own — the turn-timer bug reached `master` precisely because they weren't.
 
 ### What Gets Tested
 
@@ -713,8 +739,14 @@ GameEngine
 │   ├── one player alive → winner
 │   ├── multiple players alive → null
 │   ├── teams: one side left → every survivor on it wins
-│   ├── teams: both sides have a survivor → null
-│   └── time limit reached → rank by hits, tiebreak by accuracy
+│   └── teams: both sides have a survivor → null
+│
+├── resolveByTimeLimit()      # decides a match the clock ended
+│   ├── ffa → most hits, tiebreak fewest misses
+│   ├── teams → higher combined hits, tiebreak accuracy then ships left
+│   ├── only living players count toward a side total
+│   ├── always names a winner while anyone is alive
+│   └── nobody alive → null
 │
 ├── buildTurnOrder()          # injectable shuffle → deterministic assertions
 │   ├── ffa → covers the whole field
@@ -792,7 +824,8 @@ Root `package.json` provides convenience scripts:
 pnpm dev          # starts both client and server in dev mode
 pnpm build        # builds all packages
 pnpm test         # engine + matchmaking unit tests (vitest)
-pnpm smoke        # end-to-end checks — needs a server on :3001
+pnpm smoke:ci     # end-to-end checks — starts and stops its own server
+pnpm smoke        # same suites against a server already on :3001
 pnpm lint         # type-checks and lints all packages
 ```
 
@@ -814,8 +847,24 @@ The original MVP was scoped to a 2–3 hour budget. Everything it deferred aroun
 | Rematch | Vote-based, with a shortened window once a majority accepts |
 | Disconnection handling | 30s reconnect window, phase-aware; rejoin as a spectator after elimination |
 | Timers | Server-authoritative, client syncs via `time_sync` round-trip |
-| CI pipeline | GitHub Actions — lint, test, build on every push |
+| Match clock | Optional 5/10 minute cap; most hits takes it, totalled per side in teams |
+| Queue timeout | A search that never fills gives up after 60s instead of hanging |
+| Observability | Structured JSON to stdout and a rotating file, flushed on crash |
+| Error handling | Every socket event and timer callback behind a boundary |
+| CI pipeline | GitHub Actions — lint, unit tests, build, and smoke tests on every push |
 | CDN | Strategy described below, not configured |
+
+Known gaps, deliberately still open:
+
+| Gap | Note |
+|-----|------|
+| Persistence | In-memory only; a restart loses live matches. Fine for a casual game, see the scaling section |
+| Auth / profiles | Anonymous sessions only, so no history or skill rating |
+| Rate limiting | `RATE_LIMITED` is defined and unused; nothing throttles a chatty client |
+| Live team placement | Allies can't see each other while placing, so a 2v2 can accidentally stack fleets |
+| Mobile layout | The board scales, but the surrounding UI targets desktop and touch is unhandled |
+| Multi-team | Two fleets only; no 2v2v2 |
+| Open spectating | Only eliminated players can watch; no spectate-from-a-link |
 
 What I'd build next:
 

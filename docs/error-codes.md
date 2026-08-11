@@ -1,6 +1,8 @@
 # Battleship Royale — Error Codes
 
-All errors are delivered via the `error` Socket.IO event.
+All errors are delivered via the `error` Socket.IO event, to the player who caused them only — never broadcast to the room.
+
+Every rejection is logged server-side at `warn` with its code, player and match (`event: "action_rejected"`). `error`-level lines are reserved for thrown exceptions, so the level genuinely means "a bug ran here".
 
 ```typescript
 interface GameError {
@@ -31,6 +33,8 @@ interface GameError {
 | `NOT_HOST` | Only the host can start the game | Non-host sends `start_game` | Active |
 | `ALREADY_IN_MATCH` | Player is already in a match | `create_room`, `join_room`, or `rejoin_match` while in an active match, or `find_match` while already queued | Active |
 | `MATCHMAKING_FAILED` | Could not find a match | A quick match party lost too many players between queueing and seating; survivors are re-queued | Active |
+
+A search that simply never fills is not an error — after 60 seconds the server emits `match_search_timeout` and the player returns to the lobby.
 
 ---
 
@@ -91,6 +95,6 @@ player keeps whatever time was left to fire a legal shot.
 
 | Code | Description | Trigger | Status |
 |------|-------------|---------|--------|
-| `INTERNAL_ERROR` | Unexpected server error | Bug or unhandled state — logged server-side for investigation | Active |
+| `INTERNAL_ERROR` | Unexpected server error | A handler threw. Caught by the error boundary, logged at `error` with the event name, player and match, and answered with this generic code | Active |
 | `RATE_LIMITED` | Too many requests | Client sending actions faster than expected | *Reserved* — not yet implemented |
 | `INVALID_PAYLOAD` | Malformed event payload | Missing required fields, wrong types | Active — every client event is shape-checked before it reaches game logic |

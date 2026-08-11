@@ -57,8 +57,8 @@ Ships cannot overlap with your own ships. Ships **can** occupy the same cells as
 
 Players create or join a match. Two routes in:
 
-- **Quick Match:** Player joins a queue keyed by mode and party size. The server seats a party as soon as one fills and drops it straight into placement — there is no host and nothing to wait for, so quick matches skip the waiting room. Teams parties are rounded up to an even size and sides are auto-balanced on seating.
-- **Private Room:** Player creates a room, picks the mode and room size (2–6), and gets a 6-character invite code. Shares it with friends. The host starts the game once at least 2 players have joined.
+- **Quick Match:** Player joins a queue keyed by mode and party size. The server seats a party as soon as one fills and drops it straight into placement — there is no host and nothing to wait for, so quick matches skip the waiting room. Teams parties are rounded up to an even size and sides are auto-balanced on seating. The waiting count updates live as others join or leave the same bucket, and a search that hasn't filled within **60 seconds** gives up and returns the player to the lobby.
+- **Private Room:** Player creates a room, picks the mode, room size (2–6) and match clock, and gets a 6-character invite code. Shares it with friends. The host starts the game once at least 2 players have joined.
 
 **Host:** the creator of a private room. If they leave before the match starts, the role passes to the next connected player (`host_changed`). Quick matches assign a nominal host but never wait on them.
 
@@ -147,10 +147,22 @@ Server → Client:  player_eliminated  { playerId, ships: Ship[] }
 
 **Win conditions (in priority order):**
 1. Free-for-all: the last player with ships alive wins. Teams: the last side with any captain alive wins, and every survivor on it is a winner.
-2. If time limit reached (optional, configurable, default: off), most total hits wins
-3. Tiebreaker: fewest shots fired (better accuracy)
+2. If the match clock runs out (optional, host-selected, default: off) — see below.
 
-Rankings put survivors first, then the winning side, then order by hits and fewest misses.
+Rankings put survivors first, then the winning side, then order by hits and fewest misses. `game_over` carries a `reason` of `elimination` or `time_limit`.
+
+### Match Clock *(optional)*
+
+The host picks **Off**, **5 minutes** or **10 minutes** when creating a room; Off is the default and quick matches are always uncapped. The clock starts when combat begins, is server-authoritative like every other timer, and is re-armed fresh on a rematch rather than carried over.
+
+When it expires the match is decided on the board as it stands — someone is still winning when the buzzer goes:
+
+| Mode | Winner | Tiebreak |
+|------|--------|----------|
+| Free-for-all | Most hits among the living | Fewest misses |
+| Teams | The side with the higher **combined** hits | Combined accuracy, then ships remaining |
+
+Only living players count toward a side's total, so a dead star player can't carry a wiped-out fleet.
 
 **Events:**
 ```
@@ -321,8 +333,8 @@ interface PublicPlayerInfo {
 | Event | Payload | Phase |
 |-------|---------|-------|
 | `find_match` | `{ maxPlayers?, mode? }` | lobby |
-| `cancel_match_search` | `{}` | lobby (while queued) |
-| `create_room` | `{ maxPlayers?, mode? }` | lobby |
+| `cancel_match_search` | `{ mode?, target? }` | lobby (while queued) |
+| `create_room` | `{ maxPlayers?, mode?, matchTimeLimit? }` | lobby |
 | `join_room` | `{ inviteCode }` | lobby |
 | `set_team` | `{ teamId: 'A' \| 'B' }` | waiting (teams only) |
 | `auto_balance_teams` | `{}` | waiting (host only, teams only) |
@@ -340,7 +352,9 @@ interface PublicPlayerInfo {
 |-------|---------|-------|
 | `session` | `{ token, playerId, displayName }` | on connect |
 | `match_search_started` | `{ mode, target, waiting }` | lobby |
+| `match_search_update` | `{ waiting, target }` | lobby (bucket occupancy changed) |
 | `match_search_cancelled` | `{}` | lobby |
+| `match_search_timeout` | `{ mode, target, waitedMs }` | lobby (search gave up) |
 | `match_found` | `{ matchId, inviteCode, players, boardSize, maxPlayers, mode, hostId }` | lobby |
 | `room_created` | `{ inviteCode, matchId, maxPlayers, mode, players }` | lobby |
 | `player_joined` | `{ playerId, displayName, teamId? }` | lobby |
@@ -349,7 +363,7 @@ interface PublicPlayerInfo {
 | `roster_updated` | `{ players }` | waiting (after a team change) |
 | `placement_started` | `{ boardSize, timeLimit, shipDefs }` | placing |
 | `player_ready` | `{ playerId }` | placing |
-| `combat_started` | `{ turnOrder, activePlayerId, turnTimeLimit, turnEndsAt }` | placing → combat |
+| `combat_started` | `{ turnOrder, activePlayerId, turnTimeLimit, turnEndsAt, matchEndsAt }` | placing → combat |
 | `state_sync` | `PlayerView` | on rejoin, combat start, elimination, rematch |
 | `shot_result` | `Shot` — `{ x, y, playerId, results, turnNumber, timestamp }` | combat |
 | `turn_change` | `{ activePlayerId, turnNumber, turnEndsAt }` | combat |
@@ -359,7 +373,7 @@ interface PublicPlayerInfo {
 | `player_reconnected` | `{ playerId }` | any |
 | `match_expired` | `{ matchId }` | on failed rejoin |
 | `match_abandoned` | `{ matchId }` | when nobody is left alive to win |
-| `game_over` | `{ winner, winners, winnerTeamId?, rankings, rematchTimeout }` | combat → finished |
+| `game_over` | `{ winner, winners, winnerTeamId?, reason, rankings, rematchTimeout }` | combat → finished |
 | `rematch_vote` | `{ playerId, accept, votesFor, votesAgainst, votesRemaining }` | finished |
 | `rematch_countdown` | `{ timeout }` | finished (majority reached) |
 | `rematch_starting` | `{ matchId }` | finished → placing |

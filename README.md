@@ -10,7 +10,7 @@ A multiplayer Battleship game where up to six players share one ocean. Place you
 
 The ocean grows with the field — 10×10 for a duel, 12×12 at 3–4 players, 15×15 at 5–6.
 
-Eliminated players stay on as spectators, and a finished match opens a rematch vote.
+Eliminated players stay on as spectators, a finished match opens a rematch vote, and the host can put a 5- or 10-minute clock on the whole match (most hits takes it if time runs out).
 
 ## Quick Start
 
@@ -32,6 +32,13 @@ docker compose up --build
 ```
 
 Open [http://localhost](http://localhost). The client container (nginx) serves the React app and proxies WebSocket traffic to the game server. The server container starts after passing its `/health` check.
+
+Match logs go to stdout and to a rotating file in the `server-logs` volume (`LOG_DIR=/app/logs`), so they survive a crashed or recreated container:
+
+```bash
+docker compose logs -f server                      # live
+docker compose exec server sh -c 'ls /app/logs'    # rotated files
+```
 
 ## Architecture
 
@@ -88,7 +95,8 @@ This is a pnpm monorepo. The `shared` package defines all TypeScript interfaces 
 pnpm dev       # builds shared, then starts server + client in parallel
 pnpm build     # builds all packages
 pnpm test      # unit tests (vitest)
-pnpm smoke     # end-to-end checks — needs a server on :3001
+pnpm smoke:ci  # end-to-end checks — starts and stops its own server
+pnpm smoke     # same suites against an already-running server on :3001
 pnpm lint      # type-checks and lints all packages
 ```
 
@@ -96,16 +104,11 @@ pnpm lint      # type-checks and lints all packages
 
 Two layers.
 
-**`pnpm test`** — 54 unit tests, no server and no mocking. The game engine (`packages/server/src/engine/game-engine.ts`) is pure functions, so each one is an input→output assertion: placement validation, hit resolution including multi-hit and friendly fire, elimination, win conditions for both modes, turn-order interleaving, auto-placement across every board size, and the matchmaking queue. This is what CI runs.
+**`pnpm test`** — 67 unit tests, no server and no mocking. The game engine (`packages/server/src/engine/game-engine.ts`) is pure functions, so each one is an input→output assertion: placement validation, hit resolution including multi-hit and friendly fire, elimination, win conditions for both modes, time-limit resolution, turn-order interleaving, auto-placement across every board size, and the matchmaking queue.
 
-**`pnpm smoke`** — end-to-end scripts in [`scripts/smoke/`](scripts/smoke) that drive a running server over real Socket.IO connections, one client per player, and play whole matches out. They cover what unit tests structurally can't: the event protocol, turn flow across a full field, reconnection, and the ship-privacy guarantee as it actually goes over the wire.
+**`pnpm smoke:ci`** — end-to-end scripts in [`scripts/smoke/`](scripts/smoke) that drive a real server over Socket.IO, one client per player, playing whole matches out. They cover what unit tests structurally can't: the event protocol, turn flow across a full field, reconnection, and the ship-privacy guarantee as it actually goes over the wire.
 
-Both layers earn their place — the smoke tests are what caught `fire_shot` stopping the turn timer before validating the shot, which let a player freeze a match by firing at an already-taken cell. Every unit test passed the whole time.
-
-```bash
-pnpm --filter @battleship/server dev   # one terminal
-pnpm smoke                             # another
-```
+CI runs both. That matters: the smoke layer is what caught `fire_shot` stopping the turn timer before validating the shot, which let a player freeze a match by firing at an already-taken cell. Every unit test passed the whole time.
 
 ## Design Docs
 

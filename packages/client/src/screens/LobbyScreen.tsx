@@ -10,6 +10,8 @@ import {
   MATCH_TIME_LIMIT_OPTIONS,
   boardSizeForPlayers,
   type MatchMode,
+  DEFAULT_GROUP_SIZE,
+  MIN_GROUP_SIZE,
 } from '@battleship/shared';
 import { useGameStore } from '../store';
 import {
@@ -23,6 +25,8 @@ import {
   emitCancelMatchSearch,
   emitAddBot,
   emitRemoveBot,
+  emitCreateTournament,
+  emitJoinTournament,
 } from '../socket';
 import { PlayerList } from '../components/PlayerList';
 import './LobbyScreen.css';
@@ -51,6 +55,9 @@ export function LobbyScreen() {
   const [mode, setMode] = useState<MatchMode>('ffa');
   const [timeLimit, setTimeLimit] = useState<number>(0);
   const [teamCount, setTeamCount] = useState<number>(MIN_TEAMS);
+  const [showTournament, setShowTournament] = useState(false);
+  const [groupSize, setGroupSize] = useState<number>(DEFAULT_GROUP_SIZE);
+  const [tourCodeInput, setTourCodeInput] = useState('');
 
   const matchMode = useGameStore((s) => s.mode);
   const matchTeamCount = useGameStore((s) => s.teamCount);
@@ -346,6 +353,70 @@ export function LobbyScreen() {
             Join Room
           </button>
         </div>
+        <button
+          className="lobby__disclosure"
+          onClick={() => setShowTournament(!showTournament)}
+          aria-expanded={showTournament}
+        >
+          {showTournament ? '▾' : '▸'} Free-for-all tournament
+        </button>
+        {showTournament && (
+          <div className="lobby__room-size animate-in">
+            <span className="lobby__room-size-label">Group size</span>
+            <div className="lobby__stepper">
+              <button
+                className="lobby__size-btn"
+                onClick={() => setGroupSize((n) => Math.max(MIN_GROUP_SIZE, n - 1))}
+                disabled={groupSize <= MIN_GROUP_SIZE}
+                aria-label="Smaller groups"
+              >
+                −
+              </button>
+              <span className="lobby__stepper-value">{groupSize}</span>
+              <button
+                className="lobby__size-btn"
+                onClick={() => setGroupSize((n) => Math.min(MAX_PLAYERS, n + 1))}
+                disabled={groupSize >= MAX_PLAYERS}
+                aria-label="Bigger groups"
+              >
+                +
+              </button>
+            </div>
+            <span className="lobby__hint">
+              Rounds of {groupSize}-player matches; each group's last captain standing goes
+              through. Every entrant scores points.
+            </span>
+            <div className="lobby__actions">
+              <button
+                className="btn-secondary"
+                onClick={() => emitCreateTournament(groupSize, timeLimit)}
+              >
+                Create
+              </button>
+            </div>
+            <div className="lobby__join-form">
+              <input
+                type="text"
+                placeholder="Tournament code"
+                value={tourCodeInput}
+                onChange={(e) => setTourCodeInput(e.target.value.toUpperCase())}
+                onKeyDown={(e) =>
+                  e.key === 'Enter' &&
+                  tourCodeInput.trim().length === 6 &&
+                  emitJoinTournament(tourCodeInput)
+                }
+                maxLength={6}
+              />
+              <button
+                className="btn-primary btn-small"
+                onClick={() => emitJoinTournament(tourCodeInput)}
+                disabled={tourCodeInput.trim().length !== 6}
+              >
+                Join
+              </button>
+            </div>
+          </div>
+        )}
         {showJoin && (
           <div className="lobby__join-form animate-in">
             <input

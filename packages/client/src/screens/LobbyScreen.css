@@ -223,3 +223,16 @@
   align-items: center;
   gap: 8px;
 }
+
+.lobby__disclosure {
+  background: none;
+  border: none;
+  color: var(--text-dim);
+  font-size: 0.85rem;
+  padding: 4px;
+  cursor: pointer;
+}
+
+.lobby__disclosure:hover {
+  color: var(--text);
+}

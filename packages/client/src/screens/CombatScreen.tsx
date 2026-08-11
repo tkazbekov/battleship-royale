@@ -26,6 +26,11 @@ export function CombatScreen() {
   const lastShotResult = useGameStore((s) => s.lastShotResult);
   const turnOrder = useGameStore((s) => s.turnOrder);
   const isSpectator = useGameStore((s) => s.isSpectator);
+  const tournament = useGameStore((s) => s.tournament);
+  const matchId = useGameStore((s) => s.matchId);
+  const stopSpectating = useGameStore((s) => s.stopSpectating);
+  // Watching another group's match rather than sitting out your own.
+  const watchingOther = Boolean(tournament) && matchId !== tournament?.myMatchId;
   const mode = useGameStore((s) => s.mode);
   const allyShips = useGameStore((s) => s.allyShips);
   const allyIds = useGameStore((s) => s.allyIds);
@@ -81,7 +86,13 @@ export function CombatScreen() {
     <div className="combat animate-in">
       {isSpectator && (
         <div className="combat__spectator-banner">
-          Eliminated — spectating. {survivors} captain{survivors === 1 ? '' : 's'} still afloat.
+          {watchingOther ? 'Watching another group.' : 'Eliminated — spectating.'} {survivors}{' '}
+          captain{survivors === 1 ? '' : 's'} still afloat.
+          {watchingOther && (
+            <button className="btn-secondary btn-small" onClick={stopSpectating}>
+              Back to bracket
+            </button>
+          )}
         </div>
       )}
       <div className="combat__header">

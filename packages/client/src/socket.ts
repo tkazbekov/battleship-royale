@@ -29,6 +29,9 @@ import {
   applyRematchCountdown,
   applyRematchCancelled,
   applyRematchStarting,
+  applyTournamentState,
+  applyTournamentFinished,
+  applyLeftTournament,
   applyFullState,
   applyError,
   setConnected,
@@ -199,6 +202,16 @@ export function connectSocket(displayName: string) {
     applyRematchStarting(data);
   });
 
+  // --- Tournaments ---
+
+  socket.on('tournament_state', (data) => {
+    applyTournamentState(data);
+  });
+
+  socket.on('tournament_finished', (data) => {
+    applyTournamentFinished(data);
+  });
+
   // --- Match expired (stale rejoin) ---
 
   socket.on('match_expired', () => {
@@ -324,6 +337,36 @@ export function emitVoteRematch(accept: boolean) {
 export function emitLeaveMatch() {
   guardedEmit('leave_match', {});
   safeSessionRemove('matchId');
+  useGameStore.getState().returnToLobby();
+}
+
+export function emitCreateTournament(groupSize: number, matchTimeLimit = 0) {
+  guardedEmit('create_tournament', { format: 'ffa', groupSize, matchTimeLimit });
+}
+
+export function emitJoinTournament(code: string) {
+  guardedEmit('join_tournament', { code: code.trim().toUpperCase() });
+}
+
+export function emitAddTournamentBot() {
+  guardedEmit('add_tournament_bot', {});
+}
+
+export function emitRemoveTournamentBot(entrantId: string) {
+  guardedEmit('remove_tournament_bot', { entrantId });
+}
+
+export function emitStartTournament() {
+  guardedEmit('start_tournament', {});
+}
+
+export function emitSpectateMatch(matchId: string) {
+  guardedEmit('spectate_match', { matchId });
+}
+
+export function emitLeaveTournament() {
+  guardedEmit('leave_tournament', {});
+  applyLeftTournament();
   useGameStore.getState().returnToLobby();
 }
 

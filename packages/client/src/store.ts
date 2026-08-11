@@ -13,6 +13,8 @@ import type {
   GameOverReason,
   MatchMode,
   TeamId,
+  TournamentView,
+  TournamentStanding,
 } from '@battleship/shared';
 import { SHIP_DEFINITIONS, MAX_PLAYERS } from '@battleship/shared';
 import { estimatedServerNow } from './time-sync';
@@ -96,6 +98,9 @@ export interface GameState {
     cancelled: boolean;
   } | null;
 
+  /** The bracket, when in one. Spans matches, unlike everything else here. */
+  tournament: TournamentView | null;
+
   // Error display
   error: string | null;
 
@@ -110,6 +115,8 @@ export interface GameState {
   toggleViewMode: () => void;
   clearError: () => void;
   returnToLobby: () => void;
+  /** Leave a match you were only watching, back to the bracket. */
+  stopSpectating: () => void;
 }
 
 const initialGameState = {
@@ -153,6 +160,7 @@ const initialGameState = {
   lastShotResult: null,
   gameOverResult: null,
   rematch: null,
+  tournament: null,
   error: null,
 };
 
@@ -190,6 +198,9 @@ export const useGameStore = create<GameState>((set) => ({
     })),
 
   clearError: () => set({ error: null }),
+
+  stopSpectating: () =>
+    set({ matchId: null, phase: null, isSpectator: false, shots: [], sunkShips: [] }),
 
   returnToLobby: () =>
     set((s) => ({
@@ -683,4 +694,26 @@ export function setMyPlayerId(id: string) {
 
 export function setLobbyMode(mode: GameState['lobbyMode']) {
   useGameStore.setState({ lobbyMode: mode });
+}
+
+export function applyTournamentState(view: TournamentView) {
+  useGameStore.setState({ tournament: view });
+}
+
+export function applyTournamentFinished(data: {
+  championId?: string;
+  standings: TournamentStanding[];
+}) {
+  useGameStore.setState((s) => ({
+    tournament: s.tournament
+      ? { ...s.tournament, phase: 'finished' as const, championId: data.championId, standings: data.standings }
+      : s.tournament,
+    // The bracket is the destination now, not the match that just ended.
+    phase: null,
+    matchId: null,
+  }));
+}
+
+export function applyLeftTournament() {
+  useGameStore.setState({ tournament: null });
 }

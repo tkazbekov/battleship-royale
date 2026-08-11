@@ -6,10 +6,12 @@ import { LobbyScreen } from './screens/LobbyScreen';
 import { PlacementScreen } from './screens/PlacementScreen';
 import { CombatScreen } from './screens/CombatScreen';
 import { GameOverScreen } from './screens/GameOverScreen';
+import { TournamentScreen } from './screens/TournamentScreen';
 import './App.css';
 
 function App() {
   const phase = useGameStore((s) => s.phase);
+  const tournament = useGameStore((s) => s.tournament);
   const connected = useGameStore((s) => s.connected);
   const myPlayerId = useGameStore((s) => s.myPlayerId);
   const error = useGameStore((s) => s.error);
@@ -23,7 +25,14 @@ function App() {
   }, []);
 
   let screen: React.ReactNode;
-  switch (phase) {
+  // In a tournament, the bracket is home: it takes over whenever you aren't
+  // in a live match — between rounds, and after your own has finished.
+  const inLiveMatch = phase === 'placing' || phase === 'combat';
+
+  switch (tournament && !inLiveMatch ? 'tournament' : phase) {
+    case 'tournament':
+      screen = <TournamentScreen />;
+      break;
     case 'placing':
       screen = <PlacementScreen />;
       break;

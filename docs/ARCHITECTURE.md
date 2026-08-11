@@ -60,7 +60,9 @@ battleship-royale/
 │   │   │   ├── logger.ts         # pino — stdout + rotating file, crash-safe
 │   │   │   ├── rate-limit.ts     # per-socket token bucket
 │   │   │   ├── timers.ts         # turn, placement, rematch and match-clock timers
-│   │   │   └── engine/game-engine.ts   # pure game logic
+│   │   │   └── engine/
+│   │   │       ├── game-engine.ts  # pure game logic
+│   │   │       └── bot.ts          # bot targeting, pure
 │   │   └── Dockerfile
 │   └── client/
 │       └── src/
@@ -128,7 +130,9 @@ Host is tracked explicitly as `hostId`. If the host leaves before the match star
 
 The queue (`matchmaking.ts`) is plain operations over an in-memory map, isolated from the socket layer.
 
-**Cleanup:** matches are removed once `finished` and empty. A 60s sweep collects abandoned matches. `clearMatchTimers()` clears all four timer slots.
+**Bots.** Ordinary players with no session. Hosts add them to a private room; a quick match that times out is backfilled with them rather than sending the player away. They place themselves when placement opens, fire about a second into their turn (the turn timer stays armed as a backstop), and pre-accept a rematch.
+
+**Cleanup:** matches are removed once `finished` and empty. A 60s sweep collects abandoned matches, judged on **humans** — bots are permanently connected, so asking whether every *player* had gone would leave a bot match running forever with live timers. Note the sweep interval and the 60s staleness threshold compound: cleanup lands up to two minutes after the last human leaves. `clearMatchTimers()` clears all four timer slots.
 
 ### GameEngine
 
@@ -144,6 +148,9 @@ resolveByTimeLimit(state): GameOverResult | null
 autoPlaceShips(boardSize, existingPlacements, avoidCells?): ShipPlacement[]
 buildTurnOrder(players, mode, shuffleFn?): string[]
 alliesOf(state, playerId): string[]
+
+// bot.ts
+chooseShot(state, botId, skill, random?): Cell | null
 ```
 
 **Mode is a parameter, not a fork.** Teams generalise two predicates free-for-all already had as special cases. `processShot` asks "can the shooter damage this target?" rather than "is this the shooter?"; the duplicate-shot rule asks "did anyone on your side fire here?" rather than "did you?". With no teams both reduce to the original question, so free-for-all behaviour is unchanged by construction.
@@ -154,7 +161,9 @@ alliesOf(state, playerId): string[]
 
 **Preview conversion.** `shipsFromPlacements` is the lenient counterpart to `validatePlacement`: it accepts a partial fleet and skips unknown types, because a teammate mid-placement legitimately has three ships still in the tray. It never validates bounds or overlap; the strict check happens on submit.
 
-**Collision detection.** Ships are arrays of `{x, y}` cells; hit detection is a linear scan over alive players' ships. 6 players × 5 ships × 5 cells = 150 comparisons.
+**Bot targeting.** Rookie fires blind; Veteran hunts at random until something connects then works orthogonally outward until that ship is dead. A hit that *sank* its ship stops generating leads, or the bot keeps poking at a wreck. In teams mode a teammate's hit is a lead and a teammate's shot counts as taken, since the duplicate rule spans the side.
+
+**Collision detection.** Ships are arrays of `{x, y}` cells; hit detection is a linear scan over alive players' ships. 12 players × 5 ships × 5 cells = 300 comparisons.
 
 ### StateManager
 
@@ -384,7 +393,7 @@ Per socket, not per client: someone opening many connections gets many buckets. 
 
 ## Testing
 
-**Unit (`pnpm test`).** Server: GameEngine, matchmaking queue, rate limiter — pure, no mocking. Client: the tap resolver, plus component tests rendering the real screens in jsdom to drive the touch flow. 96 tests across both packages.
+**Unit (`pnpm test`).** Server: GameEngine, matchmaking queue, rate limiter — pure, no mocking. Client: the tap resolver, plus component tests rendering the real screens in jsdom to drive the touch flow. 126 tests across both packages.
 
 **Smoke (`pnpm smoke:ci`).** `scripts/smoke/` drives a real server over Socket.IO, one client per player, playing whole matches out. `run.mjs` owns the server lifecycle. `pnpm smoke` targets an already-running server on 3001 for local iteration.
 
@@ -512,8 +521,9 @@ Prometheus + Grafana. Metrics: connection count (gauge), match creation rate, ma
 
 | Area | State |
 |------|-------|
-| Player count | 2–6, board scales 10×10 / 12×12 / 15×15 |
-| Modes | Free-for-all (last captain standing), teams (last fleet standing) |
+| Player count | 2–12, board scales 10×10 → 21×21 to hold density near 46% |
+| Modes | Free-for-all, and teams with 2, 3 or 4 fleets |
+| AI opponents | Rookie and Veteran bots; hosts add them, quick match backfills with them |
 | Matchmaking | Private rooms with invite codes, quick match queue with 60s timeout |
 | Match clock | Optional 5/10 minute cap; most hits wins, totalled per side in teams |
 | Team placement | Allies see each other's fleets as they place, with overlaps flagged |
@@ -536,7 +546,6 @@ Prometheus + Grafana. Metrics: connection count (gauge), match creation rate, ma
 | Auth / profiles | Anonymous sessions only, so no history or skill rating |
 | Connection flooding | Limiting is per socket, so opening many connections multiplies the budget. Needs per-IP limits and a trustworthy client address |
 | Real-device testing | Verified in component tests and Chrome device emulation, never on hardware. Emulation can't answer whether a ~22px cell at 15×15 is comfortable under a thumb, or whether safe-area insets land correctly on a notched phone |
-| Multi-team | Two fleets only; no 2v2v2 |
 | Open spectating | Only eliminated players can watch; no spectate-from-a-link |
 | Drain mode | Deploys kill live matches |
 | CDN | Not configured |
@@ -549,13 +558,11 @@ Prometheus + Grafana. Metrics: connection count (gauge), match creation rate, ma
 
 **Open spectating.** A `role` field on the connection (`player` | `spectator`); the connection layer drops action events from spectators, and `getPlayerView()` already filters correctly. For large audiences, a fan-out relay so the game server isn't managing thousands of broadcast connections.
 
-**Multi-team.** `TeamId` widens past `'A' | 'B'`; `buildTurnOrder` already interleaves N sides, and `resolveByTimeLimit` already scores per side.
-
 **Persistent profiles.** Lightweight auth (magic link or OAuth) unlocking match history, win/loss records, and skill-rated matchmaking — the queue is FIFO within a bucket and has no notion of who should play whom.
 
 **Replay.** Shot history is already a deterministic event sequence; storing it enables replay and spectator rewind.
 
-**AI opponents.** A bot running the same engine functions with a configurable strategy (random, hunt-and-target, probability density). The server doesn't need to know a player is a bot. Also fixes quick match having nobody to pair with.
+**Stronger bots.** A probability-density strategy — score every cell by how many ship placements could still cover it, fire at the densest. Genuinely strong, and a step up from hunt-and-target.
 
 **Team pings.** Teams share intel but have no way to talk about it; a "focus here" ping on the shared board covers most of what voice would.
 

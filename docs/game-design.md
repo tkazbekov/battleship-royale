@@ -7,17 +7,19 @@ A multiplayer spin on classic Battleship. Instead of two players with separate b
 Two modes:
 
 - **Free-for-all** — everyone for themselves. Last captain standing wins.
-- **Teams** — two fleets. Teammates can't damage each other, see each other's ships, and share one shot map. Last fleet standing wins.
+- **Teams** — 2, 3 or 4 fleets. Teammates can't damage each other, see each other's ships, and share one shot map. Last fleet standing wins.
 
 ---
 
 ## Players
 
 - **Minimum:** 2
-- **Maximum:** 6
-- **Sweet spot:** 2–4
+- **Maximum:** 12
+- **Sweet spot:** 2–6
 
-Teams mode splits the room into the Red Fleet (A) and Blue Fleet (B). Sides fill evenly as players join and the host can re-balance; both sides must have at least one captain before the match can start. Uneven sides (3v1) are allowed — the turn order handles them, see below.
+Teams mode splits the room into 2, 3 or 4 fleets — Red (A), Blue (B), Green (C), Gold (D) — chosen by the host. At 12 players that's 6v6, 4v4v4 or 3v3v3. Sides fill evenly as players join and the host can re-balance; every fleet in play must have at least one captain before the match can start. Uneven sides (3v1) are allowed — the turn order handles them, see below.
+
+**Bots** fill any empty seat. The host adds Rookie (fires blind) or Veteran (hunts outward from a hit) opponents, and a quick match that finds nobody backfills with them rather than giving up.
 
 ---
 
@@ -25,13 +27,17 @@ Teams mode splits the room into the Red Fleet (A) and Blue Fleet (B). Sides fill
 
 Board size is determined by the server from the final player count when the match starts.
 
-| Players | Board Size | Rationale |
-|---------|-----------|-----------|
-| 2       | 10×10     | Classic density, plenty of room to hide |
-| 3–4     | 12×12     | More space to avoid forced overlaps |
-| 5–6     | 15×15     | Keeps hit ratio interesting, not instant chaos |
+| Players | Board Size | Density |
+|---------|-----------|---------|
+| 2       | 10×10     | 34% |
+| 3–4     | 12×12     | 47% |
+| 5–6     | 15×15     | 45% |
+| 7–9     | 18×18     | 47% |
+| 10–12   | 21×21     | 46% |
 
-Coordinates are **1-indexed** (1 to `boardSize` for both axes). The UI displays rows as letters (A, B, C… up to O for 15×15) and columns as numbers. Over the wire, both axes are numeric: `{ x: 5, y: 2 }` means column 5, row B.
+Density is ship cells over board cells, and it governs how often a shot lands. Holding it near 46% is what keeps a 12-player match feeling like a 6-player one rather than a slog.
+
+Coordinates are **1-indexed** (1 to `boardSize` for both axes). The UI displays rows as letters (A, B, C… up to U for 21×21) and columns as numbers. Over the wire, both axes are numeric: `{ x: 5, y: 2 }` means column 5, row B.
 
 ---
 
@@ -57,8 +63,8 @@ Ships cannot overlap with your own ships. Ships **can** occupy the same cells as
 
 Players create or join a match. Two routes in:
 
-- **Quick Match:** Player joins a queue keyed by mode and party size. The server seats a party as soon as one fills and drops it straight into placement — there is no host and nothing to wait for, so quick matches skip the waiting room. Teams parties are rounded up to an even size and sides are auto-balanced on seating. The waiting count updates live as others join or leave the same bucket, and a search that hasn't filled within **60 seconds** gives up and returns the player to the lobby.
-- **Private Room:** Player creates a room, picks the mode, room size (2–6) and match clock, and gets a 6-character invite code. Shares it with friends. The host starts the game once at least 2 players have joined.
+- **Quick Match:** Player joins a queue keyed by mode and party size. The server seats a party as soon as one fills and drops it straight into placement — there is no host and nothing to wait for, so quick matches skip the waiting room. Teams parties are rounded up to a whole number of sides and auto-balanced on seating. The waiting count updates live as others join or leave the same bucket, and a search that hasn't filled within **60 seconds** is backfilled with bots and started rather than sending the player away.
+- **Private Room:** Player creates a room, picks the mode, fleet count, room size (2–12) and match clock, and gets a 6-character invite code. Shares it with friends. The host starts the game once at least 2 players have joined.
 
 **Host:** the creator of a private room. If they leave before the match starts, the role passes to the next connected player (`host_changed`). Quick matches assign a nominal host but never wait on them.
 
@@ -96,7 +102,7 @@ Players take turns firing one shot at the shared board.
 **Turn order:** Fixed at match start and unchanged thereafter. Eliminated players are skipped.
 
 - *Free-for-all:* a plain shuffle of the field.
-- *Teams:* each side is shuffled independently, then the two are interleaved (A, B, A, B) so one side can never fire twice in a row. With uneven sides the shorter one runs out and the longer side takes the remaining slots — without the interleave a 3v1 remnant would get three shots per enemy shot.
+- *Teams:* each side is shuffled independently, then interleaved (A, B, A, B — or A, B, C with three fleets) so one side can never fire twice in a row. With uneven sides the shorter one runs out and the longer side takes the remaining slots — without the interleave a 3v1 remnant would get three shots per enemy shot.
 
 ### Team rules
 
@@ -310,9 +316,11 @@ interface PublicPlayerInfo {
 
 | Event | Payload | Phase |
 |-------|---------|-------|
-| `find_match` | `{ maxPlayers?, mode? }` | lobby |
+| `find_match` | `{ maxPlayers?, mode?, teamCount? }` | lobby |
 | `cancel_match_search` | `{ mode?, target? }` | lobby (while queued) |
-| `create_room` | `{ maxPlayers?, mode?, matchTimeLimit? }` | lobby |
+| `create_room` | `{ maxPlayers?, mode?, teamCount?, matchTimeLimit? }` | lobby |
+| `add_bot` | `{ skill?: 'rookie' \| 'veteran' }` | waiting (host only) |
+| `remove_bot` | `{ playerId }` | waiting (host only) |
 | `join_room` | `{ inviteCode }` | lobby |
 | `set_team` | `{ teamId: 'A' \| 'B' }` | waiting (teams only) |
 | `auto_balance_teams` | `{}` | waiting (host only, teams only) |

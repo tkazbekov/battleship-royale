@@ -2,10 +2,12 @@ import { v4 as uuidv4 } from 'uuid';
 import type { MatchState, MatchSettings, PlayerState, Result } from '@battleship/shared';
 import {
   BOARD_SIZE,
+  MIN_PLAYERS,
   MAX_PLAYERS,
   PLACEMENT_TIME_LIMIT,
   TURN_TIME_LIMIT,
   RECONNECT_TIMEOUT,
+  boardSizeForPlayers,
   ErrorCode,
 } from '@battleship/shared';
 import { getMatch, setMatch, deleteMatch, getMatchIds } from './state-manager.js';
@@ -44,7 +46,16 @@ function createDefaultPlayer(id: string, displayName: string): PlayerState {
   };
 }
 
-export function createRoom(playerId: string, displayName: string): MatchState {
+export function clampMaxPlayers(requested: unknown): number {
+  if (typeof requested !== 'number' || !Number.isFinite(requested)) return MAX_PLAYERS;
+  return Math.min(MAX_PLAYERS, Math.max(MIN_PLAYERS, Math.floor(requested)));
+}
+
+export function createRoom(
+  playerId: string,
+  displayName: string,
+  maxPlayers?: number,
+): MatchState {
   const matchId = uuidv4();
 
   let code = generateInviteCode();
@@ -54,7 +65,7 @@ export function createRoom(playerId: string, displayName: string): MatchState {
   inviteCodes.set(code, matchId);
 
   const settings: MatchSettings = {
-    maxPlayers: MAX_PLAYERS,
+    maxPlayers: clampMaxPlayers(maxPlayers),
     placementTimeLimit: PLACEMENT_TIME_LIMIT,
     turnTimeLimit: TURN_TIME_LIMIT,
     reconnectTimeout: RECONNECT_TIMEOUT,
@@ -67,7 +78,10 @@ export function createRoom(playerId: string, displayName: string): MatchState {
   const state: MatchState = {
     id: matchId,
     phase: 'waiting',
+    // Provisional — the real size is locked in at startGame() from the
+    // final player count.
     boardSize: BOARD_SIZE,
+    hostId: playerId,
     players: new Map([[playerId, player]]),
     turnOrder: [],
     activeTurnIndex: 0,
@@ -110,27 +124,49 @@ export function startGame(
   if (!match) return { ok: false, error: { code: ErrorCode.MATCH_NOT_FOUND, message: 'Match does not exist' } };
   if (match.phase !== 'waiting') return { ok: false, error: { code: ErrorCode.MATCH_IN_PROGRESS, message: 'Match has already started' } };
 
-  const playerIds = [...match.players.keys()];
-  if (playerIds[0] !== requesterId) return { ok: false, error: { code: ErrorCode.NOT_HOST, message: 'Only the host can start the game' } };
-  if (match.players.size < 2) return { ok: false, error: { code: ErrorCode.NOT_ENOUGH_PLAYERS, message: 'Need at least 2 players' } };
+  if (match.hostId !== requesterId) return { ok: false, error: { code: ErrorCode.NOT_HOST, message: 'Only the host can start the game' } };
+  if (match.players.size < MIN_PLAYERS) return { ok: false, error: { code: ErrorCode.NOT_ENOUGH_PLAYERS, message: `Need at least ${MIN_PLAYERS} players` } };
 
   match.phase = 'placing';
   match.startedAt = Date.now();
+  match.boardSize = boardSizeForPlayers(match.players.size);
 
   match.turnOrder = shuffle([...match.players.keys()]);
 
   return { ok: true, data: match };
 }
 
-export function removePlayer(matchId: string, playerId: string): void {
+/**
+ * Promotes the next connected player when the host leaves the waiting room.
+ * Returns the new host id, or null if the host is unchanged or the room is
+ * now empty. Only meaningful before the match starts — once ships are being
+ * placed there is nothing left for a host to do.
+ */
+export function reassignHostIfNeeded(match: MatchState): string | null {
+  if (match.players.has(match.hostId)) return null;
+
+  const next =
+    [...match.players.values()].find((p) => p.connected) ??
+    [...match.players.values()][0];
+
+  if (!next) return null;
+
+  match.hostId = next.id;
+  return next.id;
+}
+
+export function removePlayer(matchId: string, playerId: string): string | null {
   const match = getMatch(matchId);
-  if (!match) return;
+  if (!match) return null;
 
   match.players.delete(playerId);
 
   if (match.players.size === 0) {
     cleanupMatch(matchId);
+    return null;
   }
+
+  return reassignHostIfNeeded(match);
 }
 
 export function cleanupMatch(matchId: string): void {

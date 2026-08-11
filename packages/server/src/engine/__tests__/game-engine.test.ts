@@ -64,6 +64,7 @@ function makeMatch(players: PlayerState[], overrides: Partial<MatchState> = {}):
     id: 'match-1',
     phase: 'combat',
     boardSize: BOARD_SIZE,
+    hostId: players[0]?.id ?? '',
     players: map,
     turnOrder: players.map((p) => p.id),
     activeTurnIndex: 0,

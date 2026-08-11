@@ -60,6 +60,7 @@ export interface MatchState {
   id: string;
   phase: MatchPhase;
   boardSize: number;
+  hostId: string;
   players: Map<string, PlayerState>;
   turnOrder: string[];
   activeTurnIndex: number;

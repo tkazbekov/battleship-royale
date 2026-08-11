@@ -1,5 +1,5 @@
 import { type Server, type Socket } from 'socket.io';
-import type { ShipPlacement, GameOverResult, MatchState } from '@battleship/shared';
+import type { ShipPlacement, GameOverResult, MatchState, Shot } from '@battleship/shared';
 import { SHIP_DEFINITIONS, ErrorCode } from '@battleship/shared';
 import { type Session, getSessionByPlayerId } from './connection.js';
 import {
@@ -76,23 +76,56 @@ function finishMatch(io: Server, matchId: string, result: GameOverResult): void 
   });
 }
 
+/**
+ * Finds the next player who should act, preferring someone alive and
+ * connected. If every survivor is currently disconnected we still hand the
+ * turn to one of them rather than stalling: their turn timer runs and
+ * auto-fire keeps the match moving until they reconnect or their reconnect
+ * window expires.
+ */
+function findNextTurnIndex(match: MatchState): number | null {
+  const len = match.turnOrder.length;
+  let firstAlive: number | null = null;
+
+  for (let i = 1; i <= len; i++) {
+    const index = (match.activeTurnIndex + i) % len;
+    const candidate = match.players.get(match.turnOrder[index]);
+    if (!candidate?.alive) continue;
+    if (candidate.connected) return index;
+    if (firstAlive === null) firstAlive = index;
+  }
+
+  return firstAlive;
+}
+
+/**
+ * Ends a match that can no longer produce a winner — every player was
+ * eliminated or dropped. Without this the match sits in combat with no
+ * active turn and no timer, and the sweep in cleanupAbandonedMatches only
+ * collects it a minute later.
+ */
+function abandonMatch(io: Server, matchId: string): void {
+  const match = getMatch(matchId);
+  if (!match || match.phase === 'finished') return;
+
+  match.phase = 'finished';
+  match.finishedAt = Date.now();
+  clearMatchTimers(matchId);
+
+  io.to(matchId).emit('match_abandoned', { matchId });
+}
+
 function advanceTurn(io: Server, matchId: string): void {
   const match = getMatch(matchId);
   if (!match || match.phase !== 'combat') return;
 
-  let nextIndex = (match.activeTurnIndex + 1) % match.turnOrder.length;
-  let found = false;
+  const nextIndex = findNextTurnIndex(match);
 
-  for (let i = 0; i < match.turnOrder.length; i++) {
-    const candidate = match.players.get(match.turnOrder[nextIndex]);
-    if (candidate?.alive && candidate.connected) {
-      found = true;
-      break;
-    }
-    nextIndex = (nextIndex + 1) % match.turnOrder.length;
+  // Nobody left alive at all — the match cannot continue.
+  if (nextIndex === null) {
+    abandonMatch(io, matchId);
+    return;
   }
-
-  if (!found) return;
 
   match.activeTurnIndex = nextIndex;
   match.turnNumber++;
@@ -224,16 +257,19 @@ function handleShotLogic(
 
   const { results, eliminatedPlayers } = result.data;
 
-  match.shots.push({
+  const shot: Shot = {
     x,
     y,
     playerId,
     results,
     turnNumber: match.turnNumber,
     timestamp: Date.now(),
-  });
+  };
+  match.shots.push(shot);
 
-  io.to(matchId).emit('shot_result', { x, y, playerId, results });
+  // Send the whole Shot: the client builds its local shot history from this
+  // payload and was previously recording turnNumber/timestamp as undefined.
+  io.to(matchId).emit('shot_result', shot);
 
   for (const sunkResult of results.filter((r) => r.sunk)) {
     const target = match.players.get(sunkResult.targetPlayerId);
@@ -276,7 +312,21 @@ function handleShotLogic(
   }
 }
 
-function clearStaleMatch(session: Session, socket: Socket): void {
+/**
+ * Removes a player from a waiting room and tells everyone still in it.
+ * Without the broadcast the other clients keep showing a player who has
+ * already walked away — invisible at 2 players, obvious at 6.
+ */
+function leaveWaitingRoom(io: Server, socket: Socket, matchId: string, playerId: string): void {
+  socket.leave(matchId);
+  const newHostId = removePlayer(matchId, playerId);
+  io.to(matchId).emit('player_left', { playerId });
+  if (newHostId) {
+    io.to(matchId).emit('host_changed', { hostId: newHostId });
+  }
+}
+
+function clearStaleMatch(io: Server, session: Session, socket: Socket): void {
   if (!session.matchId) return;
   const match = getMatch(session.matchId);
   if (!match || match.phase === 'finished') {
@@ -284,8 +334,7 @@ function clearStaleMatch(session: Session, socket: Socket): void {
     return;
   }
   if (match.phase === 'waiting') {
-    socket.leave(match.id);
-    removePlayer(match.id, session.id);
+    leaveWaitingRoom(io, socket, match.id, session.id);
     session.matchId = null;
   }
 }
@@ -293,15 +342,20 @@ function clearStaleMatch(session: Session, socket: Socket): void {
 export function registerHandlers(io: Server, socket: Socket): void {
   const session = socket.data.session as Session;
 
-  socket.on('create_room', (_, callback) => {
-    clearStaleMatch(session, socket);
+  socket.on('create_room', (data: unknown, callback) => {
+    clearStaleMatch(io, session, socket);
     if (!requireNoMatch(session, socket)) return;
 
-    const match = createRoom(session.id, session.displayName);
+    const requestedMax = isObject(data) ? data.maxPlayers : undefined;
+    const match = createRoom(session.id, session.displayName, requestedMax as number | undefined);
     session.matchId = match.id;
     socket.join(match.id);
 
-    const response = { inviteCode: match.settings.inviteCode!, matchId: match.id };
+    const response = {
+      inviteCode: match.settings.inviteCode!,
+      matchId: match.id,
+      maxPlayers: match.settings.maxPlayers,
+    };
     if (typeof callback === 'function') callback(response);
     socket.emit('room_created', response);
   });
@@ -311,7 +365,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
       emitError(socket, ErrorCode.INVALID_PAYLOAD, 'Malformed event payload');
       return;
     }
-    clearStaleMatch(session, socket);
+    clearStaleMatch(io, session, socket);
     if (!requireNoMatch(session, socket)) return;
 
     const match = findMatchByInviteCode(data.inviteCode);
@@ -336,6 +390,8 @@ export function registerHandlers(io: Server, socket: Socket): void {
       inviteCode: match.settings.inviteCode!,
       players,
       boardSize: match.boardSize,
+      maxPlayers: match.settings.maxPlayers,
+      hostId: match.hostId,
     });
 
     socket.to(match.id).emit('player_joined', {
@@ -471,9 +527,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
   socket.on('leave_match', () => {
     if (!session.matchId) return;
 
-    const matchId = session.matchId;
-    socket.leave(matchId);
-    removePlayer(matchId, session.id);
+    leaveWaitingRoom(io, socket, session.matchId, session.id);
     session.matchId = null;
   });
 
@@ -511,6 +565,20 @@ export function registerHandlers(io: Server, socket: Socket): void {
       const p = current.players.get(session.id);
       if (!p || p.connected) return;
 
+      // In the waiting room there is no fleet to eliminate — the player just
+      // never came back, so drop them from the roster instead of announcing a
+      // phantom elimination with an empty ship list.
+      if (current.phase === 'waiting') {
+        const newHostId = removePlayer(current.id, session.id);
+        io.to(current.id).emit('player_left', { playerId: session.id });
+        if (newHostId) {
+          io.to(current.id).emit('host_changed', { hostId: newHostId });
+        }
+        return;
+      }
+
+      if (current.phase === 'finished') return;
+
       p.alive = false;
       io.to(match.id).emit('player_eliminated', {
         playerId: session.id,
@@ -520,7 +588,17 @@ export function registerHandlers(io: Server, socket: Socket): void {
       const gameOverResult = checkGameOver(current);
       if (gameOverResult) {
         finishMatch(io, match.id, gameOverResult);
-      } else if (
+        return;
+      }
+
+      // checkGameOver returns null when *nobody* is alive, not just when the
+      // match is still contested. Catch that case explicitly.
+      if (![...current.players.values()].some((pl) => pl.alive)) {
+        abandonMatch(io, match.id);
+        return;
+      }
+
+      if (
         current.phase === 'combat' &&
         current.turnOrder[current.activeTurnIndex] === session.id
       ) {

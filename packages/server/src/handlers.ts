@@ -14,12 +14,14 @@ import {
   MIN_PLAYERS,
   QUEUE_TIMEOUT,
   PLACEMENT_PREVIEW_INTERVAL,
+  RATE_LIMIT_NOTICE_MS,
   REMATCH_VOTE_TIMEOUT,
   REMATCH_MAJORITY_TIMEOUT,
   ErrorCode,
 } from '@battleship/shared';
 import { type Session, getSessionByPlayerId } from './connection.js';
 import { log, matchLog } from './logger.js';
+import { createRateLimiter, rateLimitFromEnv } from './rate-limit.js';
 import {
   createRoom,
   findMatchByInviteCode,
@@ -858,9 +860,46 @@ function clearStaleMatch(io: Server, session: Session, socket: Socket): void {
 export function registerHandlers(io: Server, socket: Socket): void {
   const session = socket.data.session as Session;
 
-  /** Every client event goes through the error boundary. */
-  const on = (event: string, handler: SocketHandler): void =>
-    safeOn(socket, event, handler);
+  const limiter = createRateLimiter(rateLimitFromEnv());
+  let lastLimitNoticeAt = 0;
+
+  /**
+   * Spends a token, or drops the event.
+   *
+   * The notice throttle is the point of the whole mechanism, not a nicety:
+   * every rejection already writes an `action_rejected` line, so a limiter
+   * that logged and replied on every blocked event would reproduce exactly the
+   * log flooding it exists to prevent.
+   */
+  function allow(event: string): boolean {
+    if (limiter.tryConsume()) return true;
+
+    const now = Date.now();
+    if (now - lastLimitNoticeAt >= RATE_LIMIT_NOTICE_MS) {
+      lastLimitNoticeAt = now;
+      log().warn({
+        event: 'rate_limited',
+        socketEvent: event,
+        playerId: session.id,
+        matchId: session.matchId ?? undefined,
+      });
+      socket.emit('error', {
+        code: ErrorCode.RATE_LIMITED,
+        message: 'Slow down — too many actions at once',
+      });
+    }
+    return false;
+  }
+
+  /**
+   * Every client event goes through the error boundary, and all but the
+   * exempt ones through the rate limiter.
+   */
+  const on = (event: string, handler: SocketHandler, exempt = false): void =>
+    safeOn(socket, event, (...args: unknown[]) => {
+      if (!exempt && !allow(event)) return;
+      handler(...args);
+    });
 
   on('create_room', (data: unknown, callback) => {
     clearStaleMatch(io, session, socket);
@@ -1088,7 +1127,9 @@ export function registerHandlers(io: Server, socket: Socket): void {
     lastPreviewAt = now;
 
     sendAllyPlacement(io, match, session.id, shipsFromPlacements(data.ships), false);
-  });
+    // Exempt from the shared bucket: it has its own interval guard above, and
+    // streaming placements must not starve a player's real actions.
+  }, true);
 
   on('place_ships', (data: unknown) => {
     if (!isPlaceShipsPayload(data)) {
@@ -1360,5 +1401,8 @@ export function registerHandlers(io: Server, socket: Socket): void {
         advanceTurn(io, match.id);
       }
     }), reconnectMs);
-  });
+    // Never rate limited: dropping a disconnect would leave the player marked
+    // connected forever, stalling their match instead of opening a reconnect
+    // window. Correctness, not courtesy.
+  }, true);
 }

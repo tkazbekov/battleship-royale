@@ -191,5 +191,39 @@ log('\n--- disconnect / spectate / rematch ---');
   [host, brin, cleo2].forEach((s) => s.close());
 }
 
+// ------------------------------------------------------------ rate limiting
+log('\n--- rate limiting ---');
+{
+  const s = connect('Flooder');
+  await wait(s, 'session');
+
+  const errors = [];
+  s.on('error', (e) => errors.push(e));
+
+  // Well past the burst allowance. time_sync rather than fire_shot: it's
+  // rate-limited the same way but doesn't log a rejection per event, so the
+  // test doesn't bury CI output under its own noise.
+  for (let i = 0; i < 500; i++) s.emit('time_sync', { t: Date.now() });
+  await sleep(600);
+
+  const limited = errors.filter((e) => e.code === 'RATE_LIMITED');
+  if (limited.length === 0) fail('flooding 500 events produced no RATE_LIMITED');
+  // The notice throttle is the point: a reply per blocked event would just
+  // move the flood from one direction to the other.
+  if (limited.length > 5) fail(`RATE_LIMITED sent ${limited.length} times — notice throttle not holding`);
+  log(`✓ 500 events answered with ${limited.length} RATE_LIMITED, not 500`);
+
+  // A limiter that permanently wedges an honest client is worse than none.
+  errors.length = 0;
+  await sleep(2500);
+  s.emit('create_room', { maxPlayers: 2, mode: 'ffa' });
+  const room = await wait(s, 'room_created', 5000);
+  if (!room.inviteCode) fail('socket did not recover after the flood stopped');
+  if (errors.some((e) => e.code === 'RATE_LIMITED')) fail('still limited after refill');
+  log('✓ socket recovered once the flood stopped');
+
+  s.close();
+}
+
 log('\nFlows: PASS');
 process.exit(0);

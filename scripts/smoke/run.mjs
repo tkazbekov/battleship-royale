@@ -50,6 +50,13 @@ const server = spawn('node', [join(repoRoot, 'packages/server/dist/index.js')], 
     // Keep CI output readable; the suites assert on behaviour, not on logs.
     LOG_LEVEL: process.env.SMOKE_LOG_LEVEL ?? 'warn',
     LOG_DIR: join(repoRoot, 'logs'),
+    // These suites play whole matches as fast as localhost allows — hundreds
+    // of events per second, which no human produces. Raise the ceiling for the
+    // harness rather than loosening a default that's correctly sized for
+    // people. The flood assertion still trips it: 500 synchronous emits blow
+    // through any burst allowance.
+    RATE_LIMIT_CAPACITY: process.env.RATE_LIMIT_CAPACITY ?? '200',
+    RATE_LIMIT_REFILL_PER_SEC: process.env.RATE_LIMIT_REFILL_PER_SEC ?? '2000',
   },
 });
 

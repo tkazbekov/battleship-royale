@@ -44,6 +44,15 @@ export const QUEUE_TIMEOUT = 60;
 export const PLACEMENT_PREVIEW_INTERVAL = 150;
 
 /**
+ * Per-socket inbound event budget. Honest peak traffic is a few events per
+ * second, so these are generous — a real player should never see the ceiling.
+ */
+export const RATE_LIMIT_CAPACITY = 30;
+export const RATE_LIMIT_REFILL_PER_SEC = 15;
+/** Minimum gap between RATE_LIMITED responses, so the notice isn't the spam. */
+export const RATE_LIMIT_NOTICE_MS = 2000;
+
+/**
  * Selectable match durations in seconds. 0 means no cap — the default, so a
  * match plays out until someone wins unless the host says otherwise.
  */

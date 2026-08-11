@@ -28,6 +28,7 @@ export function toPublicPlayerInfo(p: PlayerState): PublicPlayerInfo {
   return {
     id: p.id,
     displayName: p.displayName,
+    teamId: p.teamId,
     alive: p.alive,
     hits: p.hits,
     misses: p.misses,
@@ -56,6 +57,21 @@ export function getPlayerView(matchId: string, playerId: string): PlayerView | n
 
   const activePlayerId = match.turnOrder[match.activeTurnIndex] ?? '';
 
+  // Teammates' fleets. This is the one place private ship data is shared with
+  // anyone other than its owner, and only ever sideways within a team — never
+  // to an opponent, and never to a spectator.
+  const allyShips: RevealedShip[] = [];
+  const allyIds: string[] = [];
+  if (match.settings.mode === 'teams' && player.teamId && player.alive) {
+    for (const [otherId, other] of match.players) {
+      if (otherId === playerId || other.teamId !== player.teamId) continue;
+      allyIds.push(otherId);
+      for (const ship of other.ships) {
+        allyShips.push({ ownerId: otherId, ship });
+      }
+    }
+  }
+
   return {
     matchId: match.id,
     phase: match.phase,
@@ -69,6 +85,10 @@ export function getPlayerView(matchId: string, playerId: string): PlayerView | n
     turnNumber: match.turnNumber,
     hostId: match.hostId,
     maxPlayers: match.settings.maxPlayers,
+    mode: match.settings.mode,
+    myTeamId: player.teamId,
+    allyShips,
+    allyIds,
     isSpectator: !player.alive,
   };
 }

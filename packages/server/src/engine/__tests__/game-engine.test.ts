@@ -39,6 +39,7 @@ function validPlacements(): ShipPlacement[] {
 }
 
 const defaultSettings: MatchSettings = {
+  mode: 'ffa',
   maxPlayers: 2,
   placementTimeLimit: 30,
   turnTimeLimit: 15,

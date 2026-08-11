@@ -1,11 +1,12 @@
 import { io, type Socket } from 'socket.io-client';
-import type { ShipPlacement, GameError } from '@battleship/shared';
+import type { ShipPlacement, GameError, MatchMode, TeamId } from '@battleship/shared';
 import {
   useGameStore,
   applyRoomCreated,
   applyPlayerJoined,
   applyPlayerLeft,
   applyHostChanged,
+  applyRosterUpdated,
   applyMatchFound,
   applyMatchAbandoned,
   applyPlacementStarted,
@@ -94,6 +95,10 @@ export function connectSocket(displayName: string) {
     applyHostChanged(data);
   });
 
+  socket.on('roster_updated', (data) => {
+    applyRosterUpdated(data);
+  });
+
   // --- Placement events ---
 
   socket.on('placement_started', (data) => {
@@ -176,11 +181,19 @@ function guardedEmit(event: string, data: unknown): boolean {
   return true;
 }
 
-export function emitCreateRoom(maxPlayers?: number) {
+export function emitCreateRoom(maxPlayers?: number, mode: MatchMode = 'ffa') {
   setLobbyMode('creating');
-  if (!guardedEmit('create_room', { maxPlayers })) {
+  if (!guardedEmit('create_room', { maxPlayers, mode })) {
     setLobbyMode('idle');
   }
+}
+
+export function emitSetTeam(teamId: TeamId) {
+  guardedEmit('set_team', { teamId });
+}
+
+export function emitAutoBalanceTeams() {
+  guardedEmit('auto_balance_teams', {});
 }
 
 export function emitJoinRoom(inviteCode: string) {

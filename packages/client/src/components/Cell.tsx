@@ -8,6 +8,11 @@ export type CellStatus =
   | 'ship-sunk'
   | 'hit'
   | 'miss'
+  // Teams mode: a teammate's ship, or a shot a teammate already took.
+  | 'ally'
+  | 'ally-hit'
+  | 'ally-sunk'
+  | 'ally-miss'
   | 'ghost-valid'
   | 'ghost-invalid'
   | 'target';
@@ -44,7 +49,9 @@ export const Cell = memo(function Cell({
       data-y={y}
     >
       {status === 'hit' && <span className="cell__marker">X</span>}
+      {status === 'ally-hit' && <span className="cell__marker">X</span>}
       {status === 'miss' && <span className="cell__marker cell__marker--miss" />}
+      {status === 'ally-miss' && <span className="cell__marker cell__marker--miss" />}
     </div>
   );
 });

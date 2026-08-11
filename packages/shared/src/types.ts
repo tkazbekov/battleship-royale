@@ -1,5 +1,21 @@
 export type MatchPhase = 'waiting' | 'placing' | 'combat' | 'finished';
 
+/**
+ * 'ffa' is the original last-captain-standing free-for-all. 'teams' splits the
+ * field into two sides that cannot damage each other, share full intel, and
+ * win or lose together.
+ */
+export type MatchMode = 'ffa' | 'teams';
+
+export type TeamId = 'A' | 'B';
+
+export const TEAM_IDS: TeamId[] = ['A', 'B'];
+
+export const TEAM_NAMES: Record<TeamId, string> = {
+  A: 'Red Fleet',
+  B: 'Blue Fleet',
+};
+
 export interface Cell {
   x: number;
   y: number;
@@ -35,6 +51,7 @@ export interface Shot {
 }
 
 export interface MatchSettings {
+  mode: MatchMode;
   maxPlayers: number;
   placementTimeLimit: number;
   turnTimeLimit: number;
@@ -47,6 +64,8 @@ export interface MatchSettings {
 export interface PlayerState {
   id: string;
   displayName: string;
+  /** Set in teams mode only; undefined in a free-for-all. */
+  teamId?: TeamId;
   ships: Ship[];
   hits: number;
   misses: number;
@@ -75,6 +94,7 @@ export interface MatchState {
 export interface PublicPlayerInfo {
   id: string;
   displayName: string;
+  teamId?: TeamId;
   alive: boolean;
   hits: number;
   misses: number;
@@ -100,6 +120,16 @@ export interface PlayerView {
   turnNumber: number;
   hostId: string;
   maxPlayers: number;
+  mode: MatchMode;
+  myTeamId?: TeamId;
+  /**
+   * Teammates' live fleets, in teams mode only. Coordination is the point of
+   * the mode: you need to know where your allies are so you can divide the
+   * grid and read their damage.
+   */
+  allyShips: RevealedShip[];
+  /** Teammate ids, so the client can render their shots as the team's. */
+  allyIds: string[];
   /**
    * True once this player has been eliminated. They keep receiving the public
    * match feed but can no longer act — and, deliberately, still never see live
@@ -120,6 +150,10 @@ export const ErrorCode = {
   NOT_HOST: 'NOT_HOST',
   ALREADY_IN_MATCH: 'ALREADY_IN_MATCH',
   MATCHMAKING_FAILED: 'MATCHMAKING_FAILED',
+  INVALID_TEAM: 'INVALID_TEAM',
+  TEAM_FULL: 'TEAM_FULL',
+  TEAMS_UNBALANCED: 'TEAMS_UNBALANCED',
+  ALREADY_VOTED: 'ALREADY_VOTED',
   INVALID_PLACEMENT: 'INVALID_PLACEMENT',
   WRONG_PHASE: 'WRONG_PHASE',
   ALREADY_PLACED: 'ALREADY_PLACED',
@@ -151,13 +185,17 @@ export interface ShotOutcome {
 }
 
 export interface GameOverResult {
+  /** First (or only) winner. In teams mode, see `winners` for the full side. */
   winnerId: string;
+  winners: string[];
+  winnerTeamId?: TeamId;
   rankings: PlayerResult[];
 }
 
 export interface PlayerResult {
   playerId: string;
   displayName: string;
+  teamId?: TeamId;
   hits: number;
   misses: number;
   accuracy: number;

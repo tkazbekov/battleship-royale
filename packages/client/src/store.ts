@@ -10,6 +10,8 @@ import type {
   PlayerResult,
   HitResult,
   GameError,
+  MatchMode,
+  TeamId,
 } from '@battleship/shared';
 import { SHIP_DEFINITIONS, MAX_PLAYERS } from '@battleship/shared';
 import { estimatedServerNow } from './time-sync';
@@ -43,6 +45,10 @@ export interface GameState {
   turnNumber: number;
   turnOrder: string[];
   isSpectator: boolean;
+  mode: MatchMode;
+  myTeamId: TeamId | undefined;
+  allyShips: RevealedShip[];
+  allyIds: string[];
 
   // Timers (absolute server timestamps)
   turnEndsAt: number | null;
@@ -63,6 +69,8 @@ export interface GameState {
   // Game over
   gameOverResult: {
     winnerId: string;
+    winners: string[];
+    winnerTeamId?: TeamId;
     rankings: PlayerResult[];
   } | null;
 
@@ -103,6 +111,10 @@ const initialGameState = {
   turnNumber: 0,
   turnOrder: [],
   isSpectator: false,
+  mode: 'ffa' as MatchMode,
+  myTeamId: undefined as TeamId | undefined,
+  allyShips: [] as RevealedShip[],
+  allyIds: [] as string[],
   turnEndsAt: null,
   placementEndsAt: null,
   selectedShipType: null,
@@ -177,33 +189,29 @@ export function applyRoomCreated(data: {
   inviteCode: string;
   matchId: string;
   maxPlayers: number;
+  mode: MatchMode;
+  players: PublicPlayerInfo[];
 }) {
-  const { myPlayerId, displayName } = useGameStore.getState();
+  const { myPlayerId } = useGameStore.getState();
   useGameStore.setState({
     inviteCode: data.inviteCode,
     matchId: data.matchId,
     maxPlayers: data.maxPlayers,
+    mode: data.mode,
     hostId: myPlayerId,
     isRoomCreator: true,
     lobbyMode: 'waiting',
     phase: 'waiting',
-    players: myPlayerId
-      ? [
-          {
-            id: myPlayerId,
-            displayName,
-            alive: true,
-            hits: 0,
-            misses: 0,
-            shipsRemaining: SHIP_DEFINITIONS.length,
-            connected: true,
-          },
-        ]
-      : [],
+    players: data.players,
+    myTeamId: data.players.find((p) => p.id === myPlayerId)?.teamId,
   });
 }
 
-export function applyPlayerJoined(data: { playerId: string; displayName: string }) {
+export function applyPlayerJoined(data: {
+  playerId: string;
+  displayName: string;
+  teamId?: TeamId;
+}) {
   useGameStore.setState((s) => {
     const exists = s.players.some((p) => p.id === data.playerId);
     if (exists) return s;
@@ -213,6 +221,7 @@ export function applyPlayerJoined(data: { playerId: string; displayName: string 
         {
           id: data.playerId,
           displayName: data.displayName,
+          teamId: data.teamId,
           alive: true,
           hits: 0,
           misses: 0,
@@ -230,6 +239,7 @@ export function applyMatchFound(data: {
   players: PublicPlayerInfo[];
   boardSize: number;
   maxPlayers: number;
+  mode: MatchMode;
   hostId: string;
 }) {
   useGameStore.setState((s) => ({
@@ -238,10 +248,19 @@ export function applyMatchFound(data: {
     players: data.players,
     boardSize: data.boardSize,
     maxPlayers: data.maxPlayers,
+    mode: data.mode,
+    myTeamId: data.players.find((p) => p.id === s.myPlayerId)?.teamId,
     hostId: data.hostId,
     isRoomCreator: data.hostId === s.myPlayerId,
     phase: 'waiting' as const,
     lobbyMode: 'waiting' as const,
+  }));
+}
+
+export function applyRosterUpdated(data: { players: PublicPlayerInfo[] }) {
+  useGameStore.setState((s) => ({
+    players: data.players,
+    myTeamId: data.players.find((p) => p.id === s.myPlayerId)?.teamId,
   }));
 }
 
@@ -341,6 +360,20 @@ export function applyShotResult(data: {
       });
     }
 
+    // Allies' fleets take damage the same way, so their shared view stays
+    // accurate without the server resending every teammate's ships per shot.
+    const allyShips = s.allyShips.map((rs) => {
+      const struck = data.results.some((r) => r.targetPlayerId === rs.ownerId && r.hit);
+      if (!struck) return rs;
+      const ship = rs.ship;
+      if (!ship.cells.some((c) => c.x === data.x && c.y === data.y)) return rs;
+      if (ship.hits.some((h) => h.x === data.x && h.y === data.y)) return rs;
+      return {
+        ...rs,
+        ship: { ...ship, hits: [...ship.hits, { x: data.x, y: data.y }] },
+      };
+    });
+
     const players = s.players.map((p) =>
       p.id === data.playerId
         ? { ...p, hits: p.hits + hitCount, misses: p.misses + (anyHit ? 0 : 1) }
@@ -351,6 +384,7 @@ export function applyShotResult(data: {
       shots: [...s.shots, newShot],
       lastShotResult: { x: data.x, y: data.y, results: data.results },
       myShips,
+      allyShips,
       players,
     };
   });
@@ -377,9 +411,17 @@ export function applyShipSunk(data: { ownerId: string; ship: Ship }) {
         ship.type === data.ship.type ? { ...ship, sunk: true } : ship,
       );
     }
+
+    const allyShips = s.allyShips.map((rs) =>
+      rs.ownerId === data.ownerId && rs.ship.type === data.ship.type
+        ? { ...rs, ship: { ...rs.ship, sunk: true } }
+        : rs,
+    );
+
     return {
       sunkShips: [...s.sunkShips, { ownerId: data.ownerId, ship: data.ship }],
       myShips,
+      allyShips,
     };
   });
 }
@@ -413,12 +455,19 @@ export function applyPlayerReconnected(data: { playerId: string }) {
 
 export function applyGameOver(data: {
   winner: string;
+  winners?: string[];
+  winnerTeamId?: TeamId;
   rankings: PlayerResult[];
 }) {
   safeSessionRemove('matchId');
   useGameStore.setState({
     phase: 'finished',
-    gameOverResult: { winnerId: data.winner, rankings: data.rankings },
+    gameOverResult: {
+      winnerId: data.winner,
+      winners: data.winners ?? [data.winner],
+      winnerTeamId: data.winnerTeamId,
+      rankings: data.rankings,
+    },
     turnEndsAt: null,
   });
 }
@@ -437,6 +486,10 @@ export function applyFullState(view: PlayerView) {
     turnNumber: view.turnNumber,
     hostId: view.hostId,
     maxPlayers: view.maxPlayers,
+    mode: view.mode,
+    myTeamId: view.myTeamId,
+    allyShips: view.allyShips,
+    allyIds: view.allyIds,
     isSpectator: view.isSpectator,
     isRoomCreator: view.hostId === s.myPlayerId,
   }));

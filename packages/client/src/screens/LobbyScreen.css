@@ -153,3 +153,39 @@
 .lobby__room-size .lobby__hint {
   animation: none;
 }
+
+.lobby__teams {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.lobby__mode-btn,
+.lobby__team-btn {
+  padding: 8px 14px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.85rem;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+}
+
+.lobby__mode-btn:hover,
+.lobby__team-btn:hover {
+  border-color: var(--border-light);
+}
+
+.lobby__team-btn--a.lobby__team-btn--active {
+  border-color: var(--team-a);
+  color: var(--team-a);
+  background: var(--team-a-dim);
+}
+
+.lobby__team-btn--b.lobby__team-btn--active {
+  border-color: var(--team-b);
+  color: var(--team-b);
+  background: var(--team-b-dim);
+}

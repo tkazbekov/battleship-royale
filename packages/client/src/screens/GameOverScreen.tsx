@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { TEAM_NAMES } from '@battleship/shared';
 import { useGameStore } from '../store';
 import { emitLeaveMatch } from '../socket';
 import './GameOverScreen.css';
@@ -13,7 +14,23 @@ export function GameOverScreen() {
     return players.find((p) => p.id === gameOverResult.winnerId) ?? null;
   }, [gameOverResult, players]);
 
-  const isWinner = gameOverResult?.winnerId === myPlayerId;
+  // In teams mode the whole surviving side wins, not just the top-ranked
+  // captain on it.
+  const isWinner = Boolean(
+    myPlayerId && gameOverResult?.winners.includes(myPlayerId),
+  );
+
+  const winnerLine = useMemo(() => {
+    if (!gameOverResult) return '';
+    if (gameOverResult.winnerTeamId) {
+      const names = gameOverResult.winners
+        .map((id) => players.find((p) => p.id === id)?.displayName)
+        .filter(Boolean)
+        .join(' & ');
+      return `${TEAM_NAMES[gameOverResult.winnerTeamId]} wins${names ? ` — ${names}` : ''}`;
+    }
+    return `${winner?.displayName ?? 'Unknown'} wins`;
+  }, [gameOverResult, players, winner]);
 
   const handleReturn = () => {
     emitLeaveMatch();
@@ -26,9 +43,7 @@ export function GameOverScreen() {
       <div className="gameover__card">
         <div className={`gameover__banner ${isWinner ? 'gameover__banner--win' : 'gameover__banner--lose'}`}>
           <h1>{isWinner ? 'Victory!' : 'Defeat'}</h1>
-          <p className="gameover__winner-name">
-            {winner?.displayName ?? 'Unknown'} wins
-          </p>
+          <p className="gameover__winner-name">{winnerLine}</p>
         </div>
 
         <div className="gameover__rankings">
@@ -38,6 +53,7 @@ export function GameOverScreen() {
               <tr>
                 <th>#</th>
                 <th>Player</th>
+                {gameOverResult.winnerTeamId && <th>Fleet</th>}
                 <th>Hits</th>
                 <th>Misses</th>
                 <th>Accuracy</th>
@@ -57,6 +73,9 @@ export function GameOverScreen() {
                       <span className="gameover__you"> (you)</span>
                     )}
                   </td>
+                  {gameOverResult.winnerTeamId && (
+                    <td>{r.teamId ? TEAM_NAMES[r.teamId] : '—'}</td>
+                  )}
                   <td>{r.hits}</td>
                   <td>{r.misses}</td>
                   <td>{(r.accuracy * 100).toFixed(0)}%</td>

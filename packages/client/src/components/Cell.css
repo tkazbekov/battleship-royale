@@ -91,3 +91,33 @@
   border-radius: 50%;
   background: var(--miss-gray);
 }
+
+/* Teams mode. Allies read as a muted, dashed variant of your own markers —
+   present enough to plan around, quiet enough that your fleet still reads
+   first when the two overlap. */
+.cell--ally {
+  background: var(--ally-dim);
+  border-color: var(--ally);
+  border-style: dashed;
+}
+
+.cell--ally-hit {
+  background: rgba(232, 69, 69, 0.14);
+  border-color: var(--hit-red);
+  border-style: dashed;
+  opacity: 0.75;
+}
+
+.cell--ally-sunk {
+  background: var(--sunk-orange);
+  border-color: var(--sunk-orange);
+  border-style: dashed;
+  opacity: 0.45;
+}
+
+.cell--ally-miss {
+  background: rgba(74, 85, 104, 0.1);
+  border-color: var(--miss-gray);
+  border-style: dashed;
+  opacity: 0.6;
+}

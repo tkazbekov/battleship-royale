@@ -1,5 +1,12 @@
 import { v4 as uuidv4 } from 'uuid';
-import type { MatchState, MatchSettings, PlayerState, Result } from '@battleship/shared';
+import type {
+  MatchState,
+  MatchSettings,
+  MatchMode,
+  PlayerState,
+  Result,
+  TeamId,
+} from '@battleship/shared';
 import {
   BOARD_SIZE,
   MIN_PLAYERS,
@@ -7,10 +14,13 @@ import {
   PLACEMENT_TIME_LIMIT,
   TURN_TIME_LIMIT,
   RECONNECT_TIMEOUT,
+  TEAM_IDS,
+  TEAM_NAMES,
   boardSizeForPlayers,
   ErrorCode,
 } from '@battleship/shared';
 import { getMatch, setMatch, deleteMatch, getMatchIds } from './state-manager.js';
+import { buildTurnOrder } from './engine/game-engine.js';
 import { clearMatchTimers } from './timers.js';
 
 function generateInviteCode(): string {
@@ -24,19 +34,15 @@ function generateInviteCode(): string {
 
 const inviteCodes = new Map<string, string>();
 
-function shuffle<T>(arr: T[]): T[] {
-  const a = [...arr];
-  for (let i = a.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [a[i], a[j]] = [a[j], a[i]];
-  }
-  return a;
-}
-
-function createDefaultPlayer(id: string, displayName: string): PlayerState {
+function createDefaultPlayer(
+  id: string,
+  displayName: string,
+  teamId?: TeamId,
+): PlayerState {
   return {
     id,
     displayName,
+    teamId,
     ships: [],
     hits: 0,
     misses: 0,
@@ -46,17 +52,84 @@ function createDefaultPlayer(id: string, displayName: string): PlayerState {
   };
 }
 
+export function teamSizes(match: MatchState): Record<TeamId, number> {
+  const sizes = { A: 0, B: 0 } as Record<TeamId, number>;
+  for (const p of match.players.values()) {
+    if (p.teamId) sizes[p.teamId]++;
+  }
+  return sizes;
+}
+
+/** The side with fewer players, so joiners land on the thinner team. */
+export function smallestTeam(match: MatchState): TeamId {
+  const sizes = teamSizes(match);
+  return sizes.A <= sizes.B ? 'A' : 'B';
+}
+
+export function setPlayerTeam(
+  matchId: string,
+  playerId: string,
+  teamId: TeamId,
+): Result<MatchState> {
+  const match = getMatch(matchId);
+  if (!match) return { ok: false, error: { code: ErrorCode.MATCH_NOT_FOUND, message: 'Match does not exist' } };
+  if (match.phase !== 'waiting') return { ok: false, error: { code: ErrorCode.MATCH_IN_PROGRESS, message: 'Match has already started' } };
+  if (match.settings.mode !== 'teams') return { ok: false, error: { code: ErrorCode.INVALID_TEAM, message: 'This match is a free-for-all' } };
+  if (!TEAM_IDS.includes(teamId)) return { ok: false, error: { code: ErrorCode.INVALID_TEAM, message: 'No such team' } };
+
+  const player = match.players.get(playerId);
+  if (!player) return { ok: false, error: { code: ErrorCode.NOT_IN_MATCH, message: 'You are not in this match' } };
+
+  if (player.teamId !== teamId) {
+    const perTeamCap = Math.ceil(match.settings.maxPlayers / 2);
+    if (teamSizes(match)[teamId] >= perTeamCap) {
+      return { ok: false, error: { code: ErrorCode.TEAM_FULL, message: `${TEAM_NAMES[teamId]} is full` } };
+    }
+    player.teamId = teamId;
+  }
+
+  return { ok: true, data: match };
+}
+
+/** Evens out the sides, preserving existing assignments where it can. */
+export function autoBalanceTeams(match: MatchState): void {
+  const players = [...match.players.values()];
+  const perTeamCap = Math.ceil(players.length / 2);
+  const counts = { A: 0, B: 0 } as Record<TeamId, number>;
+
+  for (const p of players) {
+    if (p.teamId && counts[p.teamId] < perTeamCap) {
+      counts[p.teamId]++;
+    } else {
+      p.teamId = undefined;
+    }
+  }
+
+  for (const p of players) {
+    if (p.teamId) continue;
+    const target: TeamId = counts.A <= counts.B ? 'A' : 'B';
+    p.teamId = target;
+    counts[target]++;
+  }
+}
+
 export function clampMaxPlayers(requested: unknown): number {
   if (typeof requested !== 'number' || !Number.isFinite(requested)) return MAX_PLAYERS;
   return Math.min(MAX_PLAYERS, Math.max(MIN_PLAYERS, Math.floor(requested)));
 }
 
+export interface CreateRoomOptions {
+  maxPlayers?: number;
+  mode?: MatchMode;
+}
+
 export function createRoom(
   playerId: string,
   displayName: string,
-  maxPlayers?: number,
+  options: CreateRoomOptions = {},
 ): MatchState {
   const matchId = uuidv4();
+  const mode: MatchMode = options.mode === 'teams' ? 'teams' : 'ffa';
 
   let code = generateInviteCode();
   while (inviteCodes.has(code)) {
@@ -65,7 +138,8 @@ export function createRoom(
   inviteCodes.set(code, matchId);
 
   const settings: MatchSettings = {
-    maxPlayers: clampMaxPlayers(maxPlayers),
+    mode,
+    maxPlayers: clampMaxPlayers(options.maxPlayers),
     placementTimeLimit: PLACEMENT_TIME_LIMIT,
     turnTimeLimit: TURN_TIME_LIMIT,
     reconnectTimeout: RECONNECT_TIMEOUT,
@@ -73,7 +147,7 @@ export function createRoom(
     inviteCode: code,
   };
 
-  const player = createDefaultPlayer(playerId, displayName);
+  const player = createDefaultPlayer(playerId, displayName, mode === 'teams' ? 'A' : undefined);
 
   const state: MatchState = {
     id: matchId,
@@ -112,7 +186,10 @@ export function joinRoom(
   if (match.players.size >= match.settings.maxPlayers) return { ok: false, error: { code: ErrorCode.ROOM_FULL, message: 'Room is full' } };
   if (match.players.has(playerId)) return { ok: true, data: match };
 
-  match.players.set(playerId, createDefaultPlayer(playerId, displayName));
+  // Land on the thinner side so a room fills evenly by default; players can
+  // still switch before the host starts.
+  const teamId = match.settings.mode === 'teams' ? smallestTeam(match) : undefined;
+  match.players.set(playerId, createDefaultPlayer(playerId, displayName, teamId));
   return { ok: true, data: match };
 }
 
@@ -127,11 +204,21 @@ export function startGame(
   if (match.hostId !== requesterId) return { ok: false, error: { code: ErrorCode.NOT_HOST, message: 'Only the host can start the game' } };
   if (match.players.size < MIN_PLAYERS) return { ok: false, error: { code: ErrorCode.NOT_ENOUGH_PLAYERS, message: `Need at least ${MIN_PLAYERS} players` } };
 
+  if (match.settings.mode === 'teams') {
+    const sizes = teamSizes(match);
+    if (sizes.A === 0 || sizes.B === 0) {
+      return {
+        ok: false,
+        error: { code: ErrorCode.TEAMS_UNBALANCED, message: 'Both fleets need at least one captain' },
+      };
+    }
+  }
+
   match.phase = 'placing';
   match.startedAt = Date.now();
   match.boardSize = boardSizeForPlayers(match.players.size);
 
-  match.turnOrder = shuffle([...match.players.keys()]);
+  match.turnOrder = buildTurnOrder([...match.players.values()], match.settings.mode);
 
   return { ok: true, data: match };
 }

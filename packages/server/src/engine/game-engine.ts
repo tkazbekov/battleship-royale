@@ -9,7 +9,10 @@ import {
   type GameOverResult,
   type PlayerResult,
   type Result,
+  type MatchMode,
+  type TeamId,
   SHIP_DEFINITIONS,
+  TEAM_IDS,
   ErrorCode,
 } from '@battleship/shared';
 
@@ -26,6 +29,79 @@ function cellsFromPlacement(p: ShipPlacement, size: number): Cell[] {
 
 function cellKey(c: Cell): string {
   return `${c.x},${c.y}`;
+}
+
+/**
+ * Ids that share a side with the given player, excluding the player. Empty in
+ * a free-for-all, where everyone fights alone.
+ */
+export function alliesOf(state: MatchState, playerId: string): string[] {
+  if (state.settings.mode !== 'teams') return [];
+  const player = state.players.get(playerId);
+  if (!player?.teamId) return [];
+
+  return [...state.players.values()]
+    .filter((p) => p.id !== playerId && p.teamId === player.teamId)
+    .map((p) => p.id);
+}
+
+/**
+ * Whether a shooter can damage a target. You never damage yourself, and in
+ * teams mode you never damage your own side.
+ */
+function canDamage(state: MatchState, shooter: PlayerState, target: PlayerState): boolean {
+  if (shooter.id === target.id) return false;
+  if (state.settings.mode === 'teams' && shooter.teamId === target.teamId) return false;
+  return true;
+}
+
+/**
+ * Who counts as "you" for the purpose of not firing at the same cell twice.
+ *
+ * In a free-for-all that's just you. In teams mode the whole side shares one
+ * shot map, so a teammate re-firing a cell an ally already took would be
+ * burning a turn on information the team already has.
+ */
+function shotOwnersFor(state: MatchState, playerId: string): Set<string> {
+  return new Set([playerId, ...alliesOf(state, playerId)]);
+}
+
+/**
+ * Builds the firing rotation. A free-for-all is a plain shuffle. Teams shuffle
+ * within each side and then interleave, so one side can never fire twice in a
+ * row — without this a 3v1 remnant would get three shots per enemy shot.
+ */
+export function buildTurnOrder(
+  players: PlayerState[],
+  mode: MatchMode,
+  shuffleFn: <T>(arr: T[]) => T[] = shuffle,
+): string[] {
+  if (mode !== 'teams') return shuffleFn(players.map((p) => p.id));
+
+  const sides = TEAM_IDS.map((teamId) =>
+    shuffleFn(players.filter((p) => p.teamId === teamId).map((p) => p.id)),
+  ).filter((side) => side.length > 0);
+
+  if (sides.length <= 1) return shuffleFn(players.map((p) => p.id));
+
+  // Interleave, cycling the shorter side so uneven teams still alternate.
+  const order: string[] = [];
+  const longest = Math.max(...sides.map((s) => s.length));
+  for (let i = 0; i < longest; i++) {
+    for (const side of sides) {
+      if (i < side.length) order.push(side[i]);
+    }
+  }
+  return order;
+}
+
+export function shuffle<T>(arr: T[]): T[] {
+  const a = [...arr];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
 }
 
 export function validatePlacement(
@@ -92,18 +168,24 @@ export function processShot(
     return { ok: false, error: { code: ErrorCode.OUT_OF_BOUNDS, message: 'Coordinates are outside the board' } };
   }
 
+  const owners = shotOwnersFor(state, playerId);
   const alreadyFired = state.shots.some(
-    (s) => s.playerId === playerId && s.x === x && s.y === y,
+    (s) => owners.has(s.playerId) && s.x === x && s.y === y,
   );
   if (alreadyFired) {
-    return { ok: false, error: { code: ErrorCode.ALREADY_FIRED, message: 'You already fired at this cell' } };
+    const message =
+      owners.size > 1
+        ? 'Your team already fired at this cell'
+        : 'You already fired at this cell';
+    return { ok: false, error: { code: ErrorCode.ALREADY_FIRED, message } };
   }
 
+  const shooter = state.players.get(playerId)!;
   const results: HitResult[] = [];
   const eliminatedPlayers: string[] = [];
 
   for (const [targetId, target] of state.players) {
-    if (targetId === playerId || !target.alive) continue;
+    if (!target.alive || !canDamage(state, shooter, target)) continue;
 
     for (const ship of target.ships) {
       if (ship.sunk) continue;
@@ -129,7 +211,6 @@ export function processShot(
     }
   }
 
-  const shooter = state.players.get(playerId)!;
   if (results.length === 0) {
     shooter.misses++;
   } else {
@@ -143,30 +224,59 @@ export function checkElimination(player: PlayerState): boolean {
   return player.ships.length > 0 && player.ships.every((s) => s.sunk);
 }
 
-export function checkGameOver(state: MatchState): GameOverResult | null {
-  const alivePlayers = [...state.players.values()].filter((p) => p.alive);
-  if (alivePlayers.length > 1) return null;
-
-  const winner = alivePlayers[0];
-  if (!winner) return null;
-
-  const rankings: PlayerResult[] = [...state.players.values()].map((p) => ({
+function toPlayerResult(state: MatchState, p: PlayerState): PlayerResult {
+  return {
     playerId: p.id,
     displayName: p.displayName,
+    teamId: p.teamId,
     hits: p.hits,
     misses: p.misses,
     accuracy: p.hits + p.misses > 0 ? p.hits / (p.hits + p.misses) : 0,
     shipsRemaining: p.ships.filter((s) => !s.sunk).length,
     eliminated: !p.alive,
     eliminatedAt: !p.alive ? state.turnNumber : undefined,
-  }));
+  };
+}
+
+export function checkGameOver(state: MatchState): GameOverResult | null {
+  const alivePlayers = [...state.players.values()].filter((p) => p.alive);
+  const isTeams = state.settings.mode === 'teams';
+
+  // In teams mode the match runs until one side is wiped out, so several
+  // players can still be alive when it ends.
+  const aliveTeams = isTeams
+    ? [...new Set(alivePlayers.map((p) => p.teamId).filter(Boolean))]
+    : [];
+
+  if (isTeams) {
+    if (aliveTeams.length > 1) return null;
+  } else if (alivePlayers.length > 1) {
+    return null;
+  }
+
+  if (alivePlayers.length === 0) return null;
+
+  const winnerTeamId = isTeams ? (aliveTeams[0] as TeamId | undefined) : undefined;
+  const winners = alivePlayers.map((p) => p.id);
+
+  const rankings = [...state.players.values()].map((p) => toPlayerResult(state, p));
 
   rankings.sort((a, b) => {
+    // Survivors first, then the winning side, then accuracy.
     if (a.eliminated !== b.eliminated) return a.eliminated ? 1 : -1;
+    if (winnerTeamId && a.teamId !== b.teamId) {
+      if (a.teamId === winnerTeamId) return -1;
+      if (b.teamId === winnerTeamId) return 1;
+    }
     return b.hits - a.hits || a.misses - b.misses;
   });
 
-  return { winnerId: winner.id, rankings };
+  return {
+    winnerId: rankings[0]?.playerId ?? winners[0],
+    winners,
+    winnerTeamId,
+    rankings,
+  };
 }
 
 export function autoPlaceShips(

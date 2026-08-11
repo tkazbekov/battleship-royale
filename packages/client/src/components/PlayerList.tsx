@@ -1,4 +1,4 @@
-import type { PublicPlayerInfo } from '@battleship/shared';
+import { TEAM_NAMES, type PublicPlayerInfo } from '@battleship/shared';
 import './PlayerList.css';
 
 interface PlayerListProps {
@@ -9,6 +9,7 @@ interface PlayerListProps {
   /** Turn sequence, used to number players and mark who fires next. */
   turnOrder?: string[];
   showStats?: boolean;
+  showTeams?: boolean;
 }
 
 /**
@@ -39,13 +40,17 @@ export function PlayerList({
   hostId,
   turnOrder = [],
   showStats,
+  showTeams,
 }: PlayerListProps) {
   const nextId = nextUpId(turnOrder, players, activePlayerId);
+  const myTeamId = players.find((p) => p.id === myPlayerId)?.teamId;
 
   // In combat, list players in firing order rather than join order.
   const ordered = turnOrder.length
     ? [...players].sort((a, b) => turnOrder.indexOf(a.id) - turnOrder.indexOf(b.id))
-    : players;
+    : showTeams
+      ? [...players].sort((a, b) => (a.teamId ?? '').localeCompare(b.teamId ?? ''))
+      : players;
 
   return (
     <div className="player-list">
@@ -56,15 +61,26 @@ export function PlayerList({
         return (
           <div
             key={p.id}
-            className={`player-list__item ${isActive ? 'player-list__item--active' : ''} ${!p.alive ? 'player-list__item--dead' : ''} ${!p.connected ? 'player-list__item--disconnected' : ''}`}
+            className={`player-list__item ${isActive ? 'player-list__item--active' : ''} ${!p.alive ? 'player-list__item--dead' : ''} ${!p.connected ? 'player-list__item--disconnected' : ''} ${p.teamId ? `player-list__item--team-${p.teamId.toLowerCase()}` : ''}`}
           >
             <div className="player-list__name">
               {isActive && <span className="player-list__turn-indicator" />}
               {turnIndex >= 0 && (
                 <span className="player-list__order">{turnIndex + 1}</span>
               )}
+              {p.teamId && (
+                <span
+                  className={`player-list__team player-list__team--${p.teamId.toLowerCase()}`}
+                  title={TEAM_NAMES[p.teamId]}
+                >
+                  {p.teamId}
+                </span>
+              )}
               <span>{p.displayName}</span>
               {isMe && <span className="player-list__you">(you)</span>}
+              {!isMe && myTeamId && p.teamId === myTeamId && (
+                <span className="player-list__you">ally</span>
+              )}
               {p.id === hostId && <span className="player-list__badge">host</span>}
             </div>
             {p.id === nextId && p.alive && !isActive && (

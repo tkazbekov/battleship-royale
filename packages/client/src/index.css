@@ -28,6 +28,15 @@
   --ship-teal-dim: rgba(56, 178, 172, 0.3);
   --ship-ghost: rgba(56, 178, 172, 0.25);
   --ship-invalid: rgba(232, 69, 69, 0.25);
+  /* Teams. Red/blue fleets, plus a muted "ally" tone used for teammates'
+     ships and shots so your own always read first. */
+  --team-a: #fc8181;
+  --team-a-dim: rgba(252, 129, 129, 0.18);
+  --team-b: #63b3ed;
+  --team-b-dim: rgba(99, 179, 237, 0.18);
+  --ally: #7f9cc0;
+  --ally-dim: rgba(127, 156, 192, 0.18);
+
   --accent: #63b3ed;
   --accent-bright: #90cdf4;
   --gold: #ecc94b;

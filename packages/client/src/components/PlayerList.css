@@ -88,3 +88,33 @@
   border: 1px solid var(--border-light);
   color: var(--text-dim);
 }
+
+.player-list__team {
+  font-family: var(--font-mono);
+  font-size: 0.65rem;
+  font-weight: 700;
+  width: 1.5em;
+  height: 1.5em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 3px;
+}
+
+.player-list__team--a {
+  background: var(--team-a-dim);
+  color: var(--team-a);
+}
+
+.player-list__team--b {
+  background: var(--team-b-dim);
+  color: var(--team-b);
+}
+
+.player-list__item--team-a {
+  border-left: 2px solid var(--team-a);
+}
+
+.player-list__item--team-b {
+  border-left: 2px solid var(--team-b);
+}

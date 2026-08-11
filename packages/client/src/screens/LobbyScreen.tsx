@@ -1,7 +1,21 @@
 import { useState } from 'react';
-import { MIN_PLAYERS, MAX_PLAYERS, boardSizeForPlayers } from '@battleship/shared';
+import {
+  MIN_PLAYERS,
+  MAX_PLAYERS,
+  TEAM_IDS,
+  TEAM_NAMES,
+  boardSizeForPlayers,
+  type MatchMode,
+} from '@battleship/shared';
 import { useGameStore } from '../store';
-import { connectSocket, emitCreateRoom, emitJoinRoom, emitStartGame } from '../socket';
+import {
+  connectSocket,
+  emitCreateRoom,
+  emitJoinRoom,
+  emitStartGame,
+  emitSetTeam,
+  emitAutoBalanceTeams,
+} from '../socket';
 import { PlayerList } from '../components/PlayerList';
 import './LobbyScreen.css';
 
@@ -26,6 +40,18 @@ export function LobbyScreen() {
   const [codeInput, setCodeInput] = useState('');
   const [showJoin, setShowJoin] = useState(false);
   const [roomSize, setRoomSize] = useState(MAX_PLAYERS);
+  const [mode, setMode] = useState<MatchMode>('ffa');
+
+  const matchMode = useGameStore((s) => s.mode);
+  const myTeamId = useGameStore((s) => s.myTeamId);
+
+  const teamCounts = {
+    A: players.filter((p) => p.teamId === 'A').length,
+    B: players.filter((p) => p.teamId === 'B').length,
+  };
+  const teamsReady = teamCounts.A > 0 && teamCounts.B > 0;
+  const canStart =
+    players.length >= MIN_PLAYERS && (matchMode !== 'teams' || teamsReady);
 
   const handleConnect = () => {
     const name = nameInput.trim();
@@ -35,7 +61,7 @@ export function LobbyScreen() {
   };
 
   const handleCreate = () => {
-    emitCreateRoom(roomSize);
+    emitCreateRoom(roomSize, mode);
   };
 
   const handleJoin = () => {
@@ -96,21 +122,51 @@ export function LobbyScreen() {
             <h3>
               Players ({players.length}/{maxPlayers})
             </h3>
-            <PlayerList players={players} myPlayerId={myPlayerId} hostId={hostId} />
+            <PlayerList
+              players={players}
+              myPlayerId={myPlayerId}
+              hostId={hostId}
+              showTeams={matchMode === 'teams'}
+            />
             <p className="lobby__hint">
               {boardSizeForPlayers(players.length)}×{boardSizeForPlayers(players.length)} ocean
               {players.length < maxPlayers && ' — grows as more captains join'}
             </p>
           </div>
+
+          {matchMode === 'teams' && (
+            <div className="lobby__teams">
+              <span className="lobby__room-size-label">Pick your fleet</span>
+              <div className="lobby__room-size-options">
+                {TEAM_IDS.map((t) => (
+                  <button
+                    key={t}
+                    className={`lobby__team-btn lobby__team-btn--${t.toLowerCase()} ${myTeamId === t ? 'lobby__team-btn--active' : ''}`}
+                    onClick={() => emitSetTeam(t)}
+                    aria-pressed={myTeamId === t}
+                  >
+                    {TEAM_NAMES[t]} ({teamCounts[t]})
+                  </button>
+                ))}
+              </div>
+              {isRoomCreator && (
+                <button
+                  className="btn-secondary btn-small"
+                  onClick={emitAutoBalanceTeams}
+                >
+                  Auto-balance
+                </button>
+              )}
+            </div>
+          )}
+
           {isRoomCreator && (
-            <button
-              className="btn-primary"
-              onClick={handleStart}
-              disabled={players.length < MIN_PLAYERS}
-            >
+            <button className="btn-primary" onClick={handleStart} disabled={!canStart}>
               {players.length < MIN_PLAYERS
                 ? `Need ${MIN_PLAYERS - players.length} more player${MIN_PLAYERS - players.length === 1 ? '' : 's'}...`
-                : `Start Game (${players.length} players)`}
+                : !teamsReady && matchMode === 'teams'
+                  ? 'Both fleets need a captain...'
+                  : `Start Game (${players.length} players)`}
             </button>
           )}
           {!isRoomCreator && (
@@ -126,6 +182,25 @@ export function LobbyScreen() {
       <div className="lobby__card">
         <h2>Welcome, {displayName}</h2>
         <div className="lobby__room-size">
+          <span className="lobby__room-size-label">Mode</span>
+          <div className="lobby__room-size-options">
+            <button
+              className={`lobby__mode-btn ${mode === 'ffa' ? 'lobby__size-btn--active' : ''}`}
+              onClick={() => setMode('ffa')}
+              aria-pressed={mode === 'ffa'}
+            >
+              Free-for-all
+            </button>
+            <button
+              className={`lobby__mode-btn ${mode === 'teams' ? 'lobby__size-btn--active' : ''}`}
+              onClick={() => setMode('teams')}
+              aria-pressed={mode === 'teams'}
+            >
+              Teams
+            </button>
+          </div>
+        </div>
+        <div className="lobby__room-size">
           <span className="lobby__room-size-label">Room size</span>
           <div className="lobby__room-size-options">
             {ROOM_SIZES.map((n) => (
@@ -140,8 +215,8 @@ export function LobbyScreen() {
             ))}
           </div>
           <span className="lobby__hint">
-            {boardSizeForPlayers(roomSize)}×{boardSizeForPlayers(roomSize)} ocean · last captain
-            standing
+            {boardSizeForPlayers(roomSize)}×{boardSizeForPlayers(roomSize)} ocean ·{' '}
+            {mode === 'teams' ? 'last fleet standing' : 'last captain standing'}
           </span>
         </div>
         <div className="lobby__actions">

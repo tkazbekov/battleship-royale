@@ -23,6 +23,9 @@ export function CombatScreen() {
   const lastShotResult = useGameStore((s) => s.lastShotResult);
   const turnOrder = useGameStore((s) => s.turnOrder);
   const isSpectator = useGameStore((s) => s.isSpectator);
+  const mode = useGameStore((s) => s.mode);
+  const allyShips = useGameStore((s) => s.allyShips);
+  const allyIds = useGameStore((s) => s.allyIds);
 
   const survivors = useMemo(() => players.filter((p) => p.alive).length, [players]);
 
@@ -86,7 +89,8 @@ export function CombatScreen() {
                 shots={shots}
                 sunkShips={sunkShips}
                 myPlayerId={myPlayerId}
-                isMyTurn={isMyTurn}
+                allyIds={allyIds}
+                isMyTurn={isMyTurn && !isSpectator}
                 lastShot={lastShot}
                 onCellClick={handleFireShot}
               />
@@ -102,11 +106,15 @@ export function CombatScreen() {
             </>
           ) : (
             <>
-              <h3 className="combat__view-label">Your Fleet</h3>
+              <h3 className="combat__view-label">
+                {mode === 'teams' ? 'Your Fleet & Allies' : 'Your Fleet'}
+              </h3>
               <Board
                 size={boardSize}
                 mode="fleet"
                 myShips={myShips}
+                allyShips={allyShips}
+                allyIds={allyIds}
                 shots={shots}
                 myPlayerId={myPlayerId}
               />
@@ -120,6 +128,7 @@ export function CombatScreen() {
             activePlayerId={activePlayerId}
             myPlayerId={myPlayerId}
             turnOrder={turnOrder}
+            showTeams={mode === 'teams'}
             showStats
           />
         </div>

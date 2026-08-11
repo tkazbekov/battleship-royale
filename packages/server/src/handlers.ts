@@ -1,6 +1,13 @@
 import { type Server, type Socket } from 'socket.io';
-import type { ShipPlacement, GameOverResult, MatchState, Shot } from '@battleship/shared';
-import { SHIP_DEFINITIONS, ErrorCode } from '@battleship/shared';
+import type {
+  ShipPlacement,
+  GameOverResult,
+  MatchState,
+  MatchMode,
+  Shot,
+  TeamId,
+} from '@battleship/shared';
+import { SHIP_DEFINITIONS, TEAM_IDS, ErrorCode } from '@battleship/shared';
 import { type Session, getSessionByPlayerId } from './connection.js';
 import {
   createRoom,
@@ -8,6 +15,8 @@ import {
   joinRoom,
   startGame,
   removePlayer,
+  setPlayerTeam,
+  autoBalanceTeams,
 } from './match-manager.js';
 import { getMatch, getPlayerView, toPublicPlayerInfo } from './state-manager.js';
 import {
@@ -48,6 +57,10 @@ function isRejoinPayload(d: unknown): d is { matchId: string } {
   return isObject(d) && typeof d.matchId === 'string';
 }
 
+function isSetTeamPayload(d: unknown): d is { teamId: TeamId } {
+  return isObject(d) && TEAM_IDS.includes(d.teamId as TeamId);
+}
+
 function requireMatch(session: Session, socket: Socket): MatchState | null {
   if (!session.matchId) {
     emitError(socket, ErrorCode.NOT_IN_MATCH, 'You are not in a match');
@@ -80,6 +93,8 @@ function finishMatch(io: Server, matchId: string, result: GameOverResult): void 
   clearMatchTimers(matchId);
   io.to(matchId).emit('game_over', {
     winner: result.winnerId,
+    winners: result.winners,
+    winnerTeamId: result.winnerTeamId,
     rankings: result.rankings,
   });
 }
@@ -352,8 +367,10 @@ export function registerHandlers(io: Server, socket: Socket): void {
     clearStaleMatch(io, session, socket);
     if (!requireNoMatch(session, socket)) return;
 
-    const requestedMax = isObject(data) ? data.maxPlayers : undefined;
-    const match = createRoom(session.id, session.displayName, requestedMax as number | undefined);
+    const match = createRoom(session.id, session.displayName, {
+      maxPlayers: isObject(data) ? (data.maxPlayers as number | undefined) : undefined,
+      mode: isObject(data) ? (data.mode as MatchMode | undefined) : undefined,
+    });
     session.matchId = match.id;
     socket.join(match.id);
 
@@ -361,6 +378,8 @@ export function registerHandlers(io: Server, socket: Socket): void {
       inviteCode: match.settings.inviteCode!,
       matchId: match.id,
       maxPlayers: match.settings.maxPlayers,
+      mode: match.settings.mode,
+      players: [...match.players.values()].map(toPublicPlayerInfo),
     };
     if (typeof callback === 'function') callback(response);
     socket.emit('room_created', response);
@@ -397,15 +416,64 @@ export function registerHandlers(io: Server, socket: Socket): void {
       players,
       boardSize: match.boardSize,
       maxPlayers: match.settings.maxPlayers,
+      mode: match.settings.mode,
       hostId: match.hostId,
     });
 
     socket.to(match.id).emit('player_joined', {
       playerId: session.id,
       displayName: session.displayName,
+      teamId: match.players.get(session.id)?.teamId,
     });
 
     if (typeof callback === 'function') callback({ matchId: match.id });
+  });
+
+  /** Broadcasts the current roster so every client sees the same sides. */
+  function broadcastRoster(matchId: string): void {
+    const match = getMatch(matchId);
+    if (!match) return;
+    io.to(matchId).emit('roster_updated', {
+      players: [...match.players.values()].map(toPublicPlayerInfo),
+    });
+  }
+
+  socket.on('set_team', (data: unknown) => {
+    if (!isSetTeamPayload(data)) {
+      emitError(socket, ErrorCode.INVALID_PAYLOAD, 'Malformed event payload');
+      return;
+    }
+    const match = requireMatch(session, socket);
+    if (!match) return;
+
+    const result = setPlayerTeam(match.id, session.id, data.teamId);
+    if (!result.ok) {
+      emitError(socket, result.error.code, result.error.message);
+      return;
+    }
+
+    broadcastRoster(match.id);
+  });
+
+  socket.on('auto_balance_teams', () => {
+    const match = requireMatch(session, socket);
+    if (!match) return;
+
+    if (match.hostId !== session.id) {
+      emitError(socket, ErrorCode.NOT_HOST, 'Only the host can balance the teams');
+      return;
+    }
+    if (match.phase !== 'waiting') {
+      emitError(socket, ErrorCode.MATCH_IN_PROGRESS, 'Match has already started');
+      return;
+    }
+    if (match.settings.mode !== 'teams') {
+      emitError(socket, ErrorCode.INVALID_TEAM, 'This match is a free-for-all');
+      return;
+    }
+
+    autoBalanceTeams(match);
+    broadcastRoster(match.id);
   });
 
   socket.on('start_game', () => {

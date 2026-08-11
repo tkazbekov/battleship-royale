@@ -14,6 +14,10 @@ interface BoardProps {
   size: number;
   mode: BoardMode;
   myShips?: Ship[];
+  /** Teammates' fleets, shown alongside your own in teams mode. */
+  allyShips?: RevealedShip[];
+  /** Teammate ids, so their shots read as the team's on the combat board. */
+  allyIds?: string[];
   shots?: Shot[];
   sunkShips?: RevealedShip[];
   myPlayerId?: string | null;
@@ -36,6 +40,8 @@ export function Board({
   size,
   mode,
   myShips = [],
+  allyShips = [],
+  allyIds = [],
   shots = [],
   sunkShips = [],
   myPlayerId,
@@ -47,8 +53,25 @@ export function Board({
   onCellRightClick,
   onMouseLeave,
 }: BoardProps) {
+  // The team shares one shot map, so an ally's shot counts as ours.
+  const teamIds = useMemo(
+    () => new Set([myPlayerId, ...allyIds].filter(Boolean) as string[]),
+    [myPlayerId, allyIds],
+  );
+
   const cellStatuses = useMemo(() => {
     const statuses = new Map<string, CellStatus>();
+
+    // Allies first so your own ships win the cell if the two overlap.
+    if (mode === 'fleet') {
+      for (const rs of allyShips) {
+        for (const cell of rs.ship.cells) {
+          const key = buildKey(cell.x, cell.y);
+          const isHit = rs.ship.hits.some((h) => h.x === cell.x && h.y === cell.y);
+          statuses.set(key, rs.ship.sunk ? 'ally-sunk' : isHit ? 'ally-hit' : 'ally');
+        }
+      }
+    }
 
     if (mode === 'fleet' || mode === 'placement') {
       for (const ship of myShips) {
@@ -74,6 +97,13 @@ export function Board({
         }
       }
 
+      // Allies' shots first, so your own overwrite them where they coincide.
+      for (const shot of shots) {
+        if (shot.playerId === myPlayerId || !teamIds.has(shot.playerId)) continue;
+        const key = buildKey(shot.x, shot.y);
+        statuses.set(key, shot.results.some((r) => r.hit) ? 'ally-hit' : 'ally-miss');
+      }
+
       for (const shot of shots) {
         if (shot.playerId !== myPlayerId) continue;
         const key = buildKey(shot.x, shot.y);
@@ -88,7 +118,7 @@ export function Board({
 
     if (mode === 'fleet') {
       for (const shot of shots) {
-        if (shot.playerId === myPlayerId) continue;
+        if (teamIds.has(shot.playerId)) continue;
         const hitOnMe = shot.results.some(
           (r) => r.targetPlayerId === myPlayerId && r.hit,
         );
@@ -110,16 +140,18 @@ export function Board({
     }
 
     return statuses;
-  }, [mode, myShips, shots, sunkShips, myPlayerId, ghost]);
+  }, [mode, myShips, allyShips, shots, sunkShips, myPlayerId, teamIds, ghost]);
 
   const lastShotKey = lastShot ? buildKey(lastShot.x, lastShot.y) : null;
 
+  // Cells the team has already taken. The server rejects a repeat shot at any
+  // of them in teams mode, so they must not read as targetable.
   const alreadyFired = useMemo(() => {
     if (mode !== 'combat') return new Set<string>();
     return new Set(
-      shots.filter((s) => s.playerId === myPlayerId).map((s) => buildKey(s.x, s.y)),
+      shots.filter((s) => teamIds.has(s.playerId)).map((s) => buildKey(s.x, s.y)),
     );
-  }, [mode, shots, myPlayerId]);
+  }, [mode, shots, teamIds]);
 
   // A 15x15 board at the full 42px cell overflows the viewport, so cap the
   // cell size to whatever fits. size + 1 accounts for the header row/column.

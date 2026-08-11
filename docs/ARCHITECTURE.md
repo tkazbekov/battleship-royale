@@ -57,10 +57,11 @@ battleship-royale/
 │   │   ├── src/
 │   │   │   ├── index.ts          # HTTP server, Socket.IO setup, /health endpoint
 │   │   │   ├── connection.ts     # session middleware, token handshake, stale cleanup
-│   │   │   ├── match-manager.ts  # room lifecycle, invite codes, match cleanup
+│   │   │   ├── match-manager.ts  # room lifecycle, invite codes, teams, rematch reset
+│   │   │   ├── matchmaking.ts    # quick match queue
 │   │   │   ├── state-manager.ts  # in-memory match store, getPlayerView()
 │   │   │   ├── handlers.ts       # socket event handlers (all game actions)
-│   │   │   ├── timers.ts         # turn + placement timer management
+│   │   │   ├── timers.ts         # turn + placement + rematch timer management
 │   │   │   └── engine/
 │   │   │       ├── game-engine.ts              # pure game logic functions
 │   │   │       └── __tests__/game-engine.test.ts
@@ -81,6 +82,9 @@ battleship-royale/
 │       ├── nginx.conf            # production proxy + static serving config
 │       ├── package.json
 │       └── tsconfig.json
+├── scripts/smoke/            # end-to-end checks against a running server
+├── .github/workflows/ci.yml
+├── .nvmrc                    # node 22
 ├── docker-compose.yml
 ├── .dockerignore
 └── docs/
@@ -164,7 +168,7 @@ On first connect (no token), the server creates a session with a UUID v4 token a
 
 ### MatchManager
 
-Owns match lifecycle. The MVP supports private room matchmaking via invite codes. Quick match (queue-based) is described in the game design doc and designed to plug in later without structural changes.
+Owns match lifecycle, team assignment, and resetting a finished match for a rematch. Two ways in: private rooms via invite code, and a quick match queue (`matchmaking.ts`).
 
 **Private Room (Code-based):**
 
@@ -179,8 +183,16 @@ flowchart TD
     G --> H["Join Socket.IO room"]
     H --> I["Emit player_joined to room"]
 
-    J["Creator calls start_game<br/>(requires ≥ 2 players)"] --> K["Start placement phase"]
+    J["Host calls start_game<br/>(≥ 2 players; both sides staffed in teams mode)"] --> K["Start placement phase"]
 ```
+
+**Quick Match (queue-based):**
+
+Players waiting on the same mode and party size share a bucket; a bucket pops the moment it fills and the party goes straight into placement — no host, nothing to wait for. Teams parties are rounded up to an even size and balanced on seating.
+
+The queue lives in `matchmaking.ts` as plain operations over an in-memory map, deliberately separate from the socket layer. The Redis-list version in the scaling section below is a swap of that one file, not a change to the handlers that call it.
+
+If players drop between queueing and seating, the party is torn down and the survivors are re-queued rather than started into a match that can't be played.
 
 **Match cleanup:** Matches are removed from memory when they reach `finished` state and all players have either left or disconnected. A periodic sweep (every 60s) catches abandoned matches where all players disconnected without the match resolving. Timer handles are cleared via `clearMatchTimers()` to prevent dangling `setTimeout` callbacks.
 
@@ -194,6 +206,8 @@ processShot(state: MatchState, playerId: string, x: number, y: number): Result<S
 checkElimination(player: PlayerState): boolean
 checkGameOver(state: MatchState): GameOverResult | null
 autoPlaceShips(boardSize: number, existingPlacements: ShipPlacement[]): ShipPlacement[]
+buildTurnOrder(players: PlayerState[], mode: MatchMode, shuffleFn?): string[]
+alliesOf(state: MatchState, playerId: string): string[]
 ```
 
 **Why pure functions?** Testability. Every function can be unit tested with zero mocking — feed in a state, get a deterministic result. This is where the core game rules live, and keeping them isolated from networking and I/O means we can prove they're correct with simple tests.
@@ -201,6 +215,10 @@ autoPlaceShips(boardSize: number, existingPlacements: ShipPlacement[]): ShipPlac
 **Auto-placement algorithm:** `autoPlaceShips()` places remaining ships when the placement timer expires. The approach: iterate ships largest-first (Carrier → Patrol Boat), for each ship pick a random origin and orientation, check bounds and self-overlap, retry up to 100 times. Largest-first avoids painting yourself into a corner where small ships consume positions that only a large ship could have used. With 5 ships on a 10×10+ board, random placement with bounded retries converges quickly. If retries are exhausted (shouldn't happen at these densities), fall back to a brute-force scan of all valid positions and pick one at random.
 
 **Collision detection approach:** Ships are stored as arrays of `{x, y}` cells. Hit detection is a lookup: for a given shot coordinate, iterate all alive players' ships and check if any cell matches. With 6 players × 5 ships × 5 max cells = 150 cells to check, a linear scan is plenty fast. A spatial index would be overkill.
+
+**Mode as a parameter, not a fork.** Teams mode doesn't branch the engine — it generalises two predicates that free-for-all already had as special cases. `processShot` asked "is this the shooter?"; it now asks "can the shooter damage this target?", which in a free-for-all reduces to the same question because `teamId` is undefined. The duplicate-shot rule asked "did *you* fire here?"; it now asks "did anyone on your side fire here?", and in a free-for-all your side is just you. There is no `if (mode === 'teams')` scattered through the hit loop, and free-for-all behaviour is unchanged by construction rather than by testing.
+
+**Turn order.** `buildTurnOrder` is a pure function taking an injectable shuffle, so the interleaving is tested deterministically instead of probabilistically. Free-for-all shuffles the field; teams shuffle within each side and interleave them, so one side can never fire twice in a row. Without that, a 3v1 remnant would get three shots per enemy shot — the mode would be decided by attrition order rather than play.
 
 ### StateManager
 
@@ -230,7 +248,13 @@ export function getPlayerView(matchId: string, playerId: string): PlayerView | n
 }
 ```
 
-**The key guarantee:** `getPlayerView()` is the only way data leaves the server for a specific player. It never includes other players' ship positions — that's baked into the function, not just a rule we follow. A cheating client inspecting WebSocket frames sees nothing useful.
+**The key guarantee:** `getPlayerView()` is the only way data leaves the server for a specific player. It never includes an opponent's ship positions — that's baked into the function, not just a rule we follow. A cheating client inspecting WebSocket frames sees nothing useful about its enemies.
+
+**Ally intel, and its blast radius.** Teams mode needs teammates to see each other's fleets, which is the one deliberate widening of that guarantee. It is confined to a single block in `getPlayerView()` that adds `allyShips`, and it is gated three ways: the match must be in teams mode, the viewer must have a team, and **the viewer must still be alive**.
+
+That last condition is the important one. Without it, knocking a player out would convert them into an intel channel — they'd keep receiving their surviving teammates' live positions while having nothing left to lose, and anyone sitting next to them could read the enemy's board. Spectators receive `allyShips: []`, always.
+
+Because the client applies ally damage incrementally from `shot_result`, the server doesn't resend every teammate's fleet on each shot; the full ally view is only rebuilt on the events that already carry a `state_sync`.
 
 **Why in-memory?** A Battleship Royale match with full shot history is maybe 5–10KB. 1,000 concurrent matches = 10MB. That's nothing for a Node.js process. A database would add latency and complexity for no real benefit at this scale. The downside: if the server crashes, active matches are lost. For a casual game, that's fine. For production, see the scaling section below.
 
@@ -639,15 +663,19 @@ See [Error Codes Reference](./error-codes.md) for the complete list of error cod
 
 ## Testing Strategy
 
-### Scope
+### Two layers
 
-For the MVP, testing covers **game logic only** — the `GameEngine` pure functions. Connection handling, Socket.IO event routing, and integration between components are not tested at this stage.
+**Unit tests (`pnpm test`, runs in CI).** The `GameEngine` pure functions plus the matchmaking queue. No server, no mocking, no I/O — feed in a state, assert on the result. This is where correctness matters most: a bug in hit detection, turn order, or a win condition breaks the game outright.
 
-### Why This Scope?
+**Smoke tests (`pnpm smoke`, needs a live server).** Scripts in `scripts/smoke/` drive a running server over real Socket.IO connections, one client per player, and play whole matches to completion.
 
-The GameEngine is where correctness matters most. A bug in hit detection, turn order, or win condition directly breaks gameplay. Because the engine is pure functions with zero side effects, every function is testable with simple input→output assertions and no mocking.
+### Why both
 
-Connection and integration testing would mean standing up a Socket.IO server, connecting mock clients, and orchestrating timed interactions. Not worth it yet — those layers are thin and mostly delegate to the engine. When they break, you see it immediately in manual play.
+The engine tests can't see the protocol. Everything interesting that isn't a pure function lives between the socket handlers and the engine: whether the turn actually advances, whether a rejected shot leaves a live timer, whether the bytes on the wire contain someone else's ships. Those are the parts that break during a refactor and the parts a unit test structurally cannot reach.
+
+That's not hypothetical — the smoke tests are what caught `fire_shot` clearing the turn timer before validating the shot, which let a player freeze a match by firing at an already-taken cell. Every unit test passed the whole time.
+
+They're kept out of `pnpm test` because they need a server on port 3001, and CI's unit run should stay hermetic.
 
 ### What Gets Tested
 
@@ -666,7 +694,13 @@ GameEngine
 │   ├── hit single ship → { hit: true, sunk: false }
 │   ├── hit that sinks a ship → { hit: true, sunk: true }
 │   ├── multi-hit (2+ players' ships) → multiple HitResults
+│   ├── one shot eliminating several players at once
 │   ├── shot at own ship cell → miss (self ships ignored)
+│   ├── shot at a dead player's un-sunk wreckage → miss
+│   ├── teams: shot at a teammate → no damage
+│   ├── teams: enemy sharing a teammate's cell → only the enemy is hit
+│   ├── teams: cell an ally already took → ALREADY_FIRED
+│   ├── ffa: cell a rival already took → allowed
 │   ├── out of bounds → OUT_OF_BOUNDS error
 │   ├── repeat shot → ALREADY_FIRED error
 │   └── not player's turn → NOT_YOUR_TURN error
@@ -678,12 +712,26 @@ GameEngine
 ├── checkGameOver()
 │   ├── one player alive → winner
 │   ├── multiple players alive → null
+│   ├── teams: one side left → every survivor on it wins
+│   ├── teams: both sides have a survivor → null
 │   └── time limit reached → rank by hits, tiebreak by accuracy
+│
+├── buildTurnOrder()          # injectable shuffle → deterministic assertions
+│   ├── ffa → covers the whole field
+│   ├── teams even → ABAB
+│   ├── teams uneven → alternates until the short side runs out
+│   └── everyone on one side → falls back to a plain order
 │
 └── autoPlaceShips()
     ├── empty board → all 5 ships placed, no overlaps, within bounds
     ├── partial placement → remaining ships placed around existing ones
-    └── result is deterministic given a seeded RNG
+    └── every board size the player counts can produce (10, 12, 15)
+
+MatchmakingQueue
+├── holds a player until the party fills, then pops it
+├── seats in queue order, leaves the overflow waiting
+├── keeps modes and party sizes in separate buckets
+└── cancel/disconnect removes a player from the queue
 ```
 
 ### Tooling
@@ -716,11 +764,10 @@ On shutdown signal, serialize all active match states to Redis. New server insta
 ### Local Development
 
 ```bash
-# Install dependencies (all packages)
+nvm use              # node 22, pinned in .nvmrc
+corepack enable      # pnpm version comes from packageManager
 pnpm install
-
-# Start both server and client (builds shared first, then runs both in parallel)
-pnpm dev
+pnpm dev             # builds shared, then server + client in parallel
 ```
 
 The root `dev` script builds `@battleship/shared` once, then launches the server (tsx watch mode) and client (Vite HMR) concurrently. The Vite dev server proxies `/socket.io` traffic to `http://localhost:3001`, so the client and server work together seamlessly on different ports.
@@ -744,31 +791,41 @@ Root `package.json` provides convenience scripts:
 ```bash
 pnpm dev          # starts both client and server in dev mode
 pnpm build        # builds all packages
-pnpm test         # runs game engine tests (vitest)
-pnpm lint         # lints all packages
+pnpm test         # engine + matchmaking unit tests (vitest)
+pnpm smoke        # end-to-end checks — needs a server on :3001
+pnpm lint         # type-checks and lints all packages
 ```
+
+`test` and `lint` build `@battleship/shared` first: it resolves through `dist/`, so on a fresh clone both fail without it.
 
 ---
 
 ## What I'd Do Differently With More Time
 
-The game design docs describe the full vision. The MVP is scoped to what fits the 2–3 hour budget:
+The original MVP was scoped to a 2–3 hour budget. Everything it deferred around the competitive loop has since been built:
 
-| Feature | MVP | Next |
-|---------|-----|------|
-| Player count | 2 players, 10×10 board | 3–6 players, dynamic board sizes |
-| Matchmaking | Private room (invite codes) | Quick match queue |
-| Core gameplay | Placement, combat, win detection | — |
-| Disconnection handling | 30s reconnect window | — |
-| Timers | Server-authoritative, client syncs via `time_sync` round-trip | — |
-| Rematch | — | Vote-based rematch system |
-| Spectator mode | — | Described in architecture, not built |
-| CDN | — | Strategy described, not configured |
-| CI pipeline | — | Not set up |
+| Feature | Status |
+|---------|--------|
+| Player count | 2–6 players, board scales 10×10 / 12×12 / 15×15 with the field |
+| Game modes | Free-for-all (last captain standing) and teams (last fleet standing) |
+| Matchmaking | Private rooms with invite codes, plus a quick match queue |
+| Core gameplay | Placement, combat, win detection |
+| Spectator mode | Eliminated players spectate; no live ship data reaches them |
+| Rematch | Vote-based, with a shortened window once a majority accepts |
+| Disconnection handling | 30s reconnect window, phase-aware; rejoin as a spectator after elimination |
+| Timers | Server-authoritative, client syncs via `time_sync` round-trip |
+| CI pipeline | GitHub Actions — lint, test, build on every push |
+| CDN | Strategy described below, not configured |
 
-Everything deferred is designed to plug in without rearchitecting. The docs describe how each would work so the path forward is clear.
+What I'd build next:
 
-Beyond the deferred MVP features, here's what I'd build with more time:
+**Skill-aware quick match.** The queue is currently FIFO within a bucket. It has no notion of who should be playing whom, which needs persistent profiles first.
+
+**Spectators who were never players.** The spectator path exists but only for eliminated players. A read-only `role` on the connection, as sketched in the pub/sub section, would let anyone watch a match from a link.
+
+**Team voice/ping coordination.** Teams share intel but have no way to say anything about it. A lightweight ping ("focus here") on the shared board would do most of the work of voice chat at a fraction of the cost.
+
+Beyond that:
 
 **Persistent player profiles:** Anonymous sessions mean no history. Adding lightweight auth (email + magic link, or OAuth) would enable match history, win/loss stats, and ELO-based matchmaking.
 

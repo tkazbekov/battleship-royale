@@ -1,10 +1,13 @@
 # Battleship Royale — Game Design Spec
 
-> **MVP note:** This spec describes the full game vision. The MVP builds a 2-player, private-room-only version on a 10×10 board. Features marked *(deferred)* below are designed but not implemented in the first pass. See [ARCHITECTURE.md — What I'd Do Differently](./ARCHITECTURE.md#what-id-do-differently-with-more-time) for the full triage.
-
 ## Concept
 
-A multiplayer spin on classic Battleship. Instead of two players with separate boards, all players place ships on **one shared ocean**. You can see your own ships but nobody else's. On your turn, you fire a shot — hits score points, sunk ships are revealed to everyone. Last captain standing wins.
+A multiplayer spin on classic Battleship. Instead of two players with separate boards, all players place ships on **one shared ocean**. You can see your own ships but nobody else's. On your turn, you fire a shot — hits score points, sunk ships are revealed to everyone.
+
+Two modes:
+
+- **Free-for-all** — everyone for themselves. Last captain standing wins.
+- **Teams** — two fleets. Teammates can't damage each other, see each other's ships, and share one shot map. Last fleet standing wins.
 
 ---
 
@@ -14,17 +17,19 @@ A multiplayer spin on classic Battleship. Instead of two players with separate b
 - **Maximum:** 6
 - **Sweet spot:** 2–4
 
+Teams mode splits the room into the Red Fleet (A) and Blue Fleet (B). Sides fill evenly as players join and the host can re-balance; both sides must have at least one captain before the match can start. Uneven sides (3v1) are allowed — the turn order handles them, see below.
+
 ---
 
 ## Board
 
+Board size is determined by the server from the final player count when the match starts.
+
 | Players | Board Size | Rationale |
 |---------|-----------|-----------|
 | 2       | 10×10     | Classic density, plenty of room to hide |
-| 3–4 *(deferred)* | 12×12     | More space to avoid forced overlaps |
-| 5–6 *(deferred)* | 15×15     | Keeps hit ratio interesting, not instant chaos |
-
-Board size is determined by server based on player count when the match starts.
+| 3–4     | 12×12     | More space to avoid forced overlaps |
+| 5–6     | 15×15     | Keeps hit ratio interesting, not instant chaos |
 
 Coordinates are **1-indexed** (1 to `boardSize` for both axes). The UI displays rows as letters (A, B, C… up to O for 15×15) and columns as numbers. Over the wire, both axes are numeric: `{ x: 5, y: 2 }` means column 5, row B.
 
@@ -42,7 +47,7 @@ Coordinates are **1-indexed** (1 to `boardSize` for both axes). The UI displays 
 
 **Total cells per player:** 17
 
-Ships cannot overlap with your own ships. Ships **can** occupy the same cells as other players' ships (you don't know they're there). This is intentional — it creates moments where one shot hits multiple players.
+Ships cannot overlap with your own ships. Ships **can** occupy the same cells as other players' ships (you don't know they're there — though in teams mode you do know where your allies are). This is intentional — it creates moments where one shot hits multiple players.
 
 ---
 
@@ -50,10 +55,12 @@ Ships cannot overlap with your own ships. Ships **can** occupy the same cells as
 
 ### Phase 0 — Lobby
 
-Players create or join a match. Two modes:
+Players create or join a match. Two routes in:
 
-- **Quick Match** *(deferred)*: Player joins a queue. Server pairs players when enough are waiting. Configurable target (default: 2).
-- **Private Room:** Player creates a room, gets a 6-character invite code. Shares it with friends. Creator can start the game when at least 2 players have joined.
+- **Quick Match:** Player joins a queue keyed by mode and party size. The server seats a party as soon as one fills and drops it straight into placement — there is no host and nothing to wait for, so quick matches skip the waiting room. Teams parties are rounded up to an even size and sides are auto-balanced on seating.
+- **Private Room:** Player creates a room, picks the mode and room size (2–6), and gets a 6-character invite code. Shares it with friends. The host starts the game once at least 2 players have joined.
+
+**Host:** the creator of a private room. If they leave before the match starts, the role passes to the next connected player (`host_changed`). Quick matches assign a nominal host but never wait on them.
 
 **State:** `waiting` → transitions to `placing` when match starts.
 
@@ -84,16 +91,32 @@ Players take turns firing one shot at the shared board.
 
 **Turn rules:**
 - Active player selects a cell and fires
-- Server checks the cell against ALL players' ship positions
+- Server checks the cell against every player's ships that the shooter is allowed to damage
 - Possible results:
-  - **Miss** — no ship at that cell. Next player's turn.
+  - **Miss** — no damageable ship at that cell. Next player's turn.
   - **Hit** — one or more ships occupy that cell. Active player gets a **bonus turn**.
   - **Sunk** — a hit that completes the last remaining cell of a ship. That ship is revealed to everyone. Bonus turn still applies.
-  - **Multi-hit** — the shot hits ships belonging to multiple players. All are marked as hit. Still one bonus turn.
-- **Turn timer:** 15 seconds. If a player doesn't fire, a random valid cell is fired for them.
-- **Player elimination:** When all of a player's ships are sunk, they're eliminated. Their ships are revealed to everyone.
+  - **Multi-hit** — the shot hits ships belonging to multiple players. All are marked as hit. Still one bonus turn, not one per hit.
+- **Turn timer:** 15 seconds. If a player doesn't fire, a random valid cell is fired for them. A rejected shot neither consumes the turn nor stops the timer.
+- **Player elimination:** When all of a player's ships are sunk, they're eliminated. Their ships are revealed to everyone and they become a spectator.
 
-**Turn order:** Determined randomly at match start. Eliminated players are skipped. If only one player remains, they win.
+**Turn order:** Fixed at match start and unchanged thereafter. Eliminated players are skipped.
+
+- *Free-for-all:* a plain shuffle of the field.
+- *Teams:* each side is shuffled independently, then the two are interleaved (A, B, A, B) so one side can never fire twice in a row. With uneven sides the shorter one runs out and the longer side takes the remaining slots — without the interleave a 3v1 remnant would get three shots per enemy shot.
+
+### Team rules
+
+- **No friendly fire.** You never damage yourself, and you never damage your own side. A shot landing on a teammate's cell is a plain miss; if an enemy also occupies that cell, only the enemy takes the hit.
+- **Shared intel.** You see your teammates' full fleets — positions, damage and all — and their shots appear on your combat board.
+- **Shared shot map.** The duplicate-shot rule spans the team. Firing at a cell an ally already took is rejected, because with shared intel it would burn a turn on information the team already has.
+- **Shared fate.** The match ends when one side has no captains left, and every survivor on that side wins.
+
+### Spectating
+
+An eliminated player stays in the room and keeps receiving the public match feed — shots, sinkings, eliminations, the result — rather than being dropped. They can't fire, and they can rejoin as a spectator after a disconnect.
+
+Spectators are **never** sent live ship positions, including their old teammates'. Being knocked out must not turn a player into an intel channel for whoever they're sitting next to.
 
 **Board views:** During combat, players switch between two views with **spacebar**:
 - **Combat View** (default) — the shared board showing all shots fired, hits, misses, and revealed sunk ships. This is where you fire.
@@ -123,9 +146,11 @@ Server → Client:  player_eliminated  { playerId, ships: Ship[] }
 ### Phase 3 — Game Over
 
 **Win conditions (in priority order):**
-1. Last player with ships alive wins
+1. Free-for-all: the last player with ships alive wins. Teams: the last side with any captain alive wins, and every survivor on it is a winner.
 2. If time limit reached (optional, configurable, default: off), most total hits wins
 3. Tiebreaker: fewest shots fired (better accuracy)
+
+Rankings put survivors first, then the winning side, then order by hits and fewest misses.
 
 **Events:**
 ```
@@ -150,11 +175,12 @@ Server → Client:  game_over  {
 ```
 
 After game over, players can:
-- **Rematch** *(deferred)* — same players, new game. Each player votes yes/no.
+- **Rematch** — same players, teams and settings, new game. Each player votes yes/no.
   - **Timeout:** 60 seconds for all players to vote.
   - When a majority has voted yes, the timeout shortens to 10 seconds for remaining voters.
   - Players who don't vote within the timeout are removed to the lobby.
-  - If all remaining voters accept, rematch starts immediately.
+  - Once everyone has answered — or the clock runs out — the rematch starts with whoever accepted, provided at least 2 did. Otherwise it's cancelled and everyone returns to the lobby.
+  - A rematch reuses the match id, so the invite code stays valid. Board size is recomputed, since the field may have shrunk.
 - **Return to lobby** — leave voluntarily, counts as a "no" vote.
 
 ---
@@ -168,6 +194,7 @@ interface MatchState {
   id: string;
   phase: 'waiting' | 'placing' | 'combat' | 'finished';
   boardSize: number;
+  hostId: string;
   players: Map<string, PlayerState>;
   turnOrder: string[];           // player IDs in turn sequence
   activeTurnIndex: number;
@@ -177,12 +204,15 @@ interface MatchState {
   createdAt: number;
   startedAt?: number;
   finishedAt?: number;
+  rematch?: RematchState;        // present only while a vote is open
 }
 
 interface PlayerState {
   id: string;
   displayName: string;
-  ships: Ship[];                 // PRIVATE — never sent to other players
+  teamId?: 'A' | 'B';            // teams mode only
+  ships: Ship[];                 // PRIVATE — sent only to the owner and, in
+                                 // teams mode, their living teammates
   hits: number;
   misses: number;
   alive: boolean;
@@ -208,6 +238,7 @@ interface Shot {
 }
 
 interface MatchSettings {
+  mode: 'ffa' | 'teams';
   maxPlayers: number;
   placementTimeLimit: number;    // seconds
   turnTimeLimit: number;         // seconds
@@ -234,11 +265,20 @@ interface PlayerView {
   activePlayerId: string;
   isMyTurn: boolean;
   turnNumber: number;
+  hostId: string;
+  maxPlayers: number;
+  mode: MatchMode;
+  myTeamId?: 'A' | 'B';
+  allyShips: RevealedShip[];     // teammates' live fleets — teams mode, and
+                                 // only while this player is alive
+  allyIds: string[];
+  isSpectator: boolean;          // eliminated: read-only, no live ship data
 }
 
 interface PublicPlayerInfo {
   id: string;
   displayName: string;
+  teamId?: 'A' | 'B';
   alive: boolean;
   hits: number;
   misses: number;
@@ -247,7 +287,9 @@ interface PublicPlayerInfo {
 }
 ```
 
-**Key guarantee:** `PlayerView` is constructed by the server's `getPlayerView(playerId)` function. Other players' ship positions are never sent over the wire. A cheating client inspecting WebSocket traffic sees nothing useful.
+**Key guarantee:** `PlayerView` is constructed by the server's `getPlayerView(playerId)` function. Opponents' ship positions are never sent over the wire. A cheating client inspecting WebSocket traffic sees its own fleet, its allies' fleets in teams mode, all shots, and sunk ships — nothing else.
+
+`allyShips` is the only path by which ship data reaches anyone but its owner, and it goes sideways within a team only: never to an opponent, and never to a spectator.
 
 ---
 
@@ -258,7 +300,8 @@ interface PublicPlayerInfo {
 | Player disconnects during placement | 30s to reconnect. If timer expires, auto-place remaining ships. |
 | Player disconnects during combat | 30s reconnect window. Their turns are skipped while disconnected. |
 | Reconnect within window | Full state restored via `getPlayerView()`. Resume normal play. |
-| Reconnect window expires | Player is eliminated. Ships are revealed. |
+| Reconnect window expires during `waiting` | Player is dropped from the roster — there is no fleet to eliminate. `player_left` is broadcast, and the host passes on if it was them. |
+| Reconnect window expires during `placing`/`combat` | Player is eliminated. Ships are revealed. |
 | All opponents disconnect | Last connected player wins. |
 
 **Connection handshake:** `displayName` and session `token` are both sent via the Socket.IO auth handshake on connect. The server stores the name server-side. On reconnect, the token identifies the player — no need to re-send the name.
@@ -277,15 +320,18 @@ interface PublicPlayerInfo {
 
 | Event | Payload | Phase |
 |-------|---------|-------|
-| `find_match` *(deferred)* | `{ maxPlayers? }` | lobby |
-| `create_room` | `{}` | lobby |
+| `find_match` | `{ maxPlayers?, mode? }` | lobby |
+| `cancel_match_search` | `{}` | lobby (while queued) |
+| `create_room` | `{ maxPlayers?, mode? }` | lobby |
 | `join_room` | `{ inviteCode }` | lobby |
-| `start_game` | `{}` | lobby (room creator only) |
+| `set_team` | `{ teamId: 'A' \| 'B' }` | waiting (teams only) |
+| `auto_balance_teams` | `{}` | waiting (host only, teams only) |
+| `start_game` | `{}` | waiting (host only) |
 | `place_ships` | `{ ships: ShipPlacement[] }` | placing |
 | `fire_shot` | `{ x, y }` | combat |
 | `rejoin_match` | `{ matchId }` | any |
 | `leave_match` | `{}` | any |
-| `vote_rematch` *(deferred)* | `{ accept: boolean }` | finished |
+| `vote_rematch` | `{ accept: boolean }` | finished |
 | `time_sync` | `{ t }` | any |
 
 ### Server → Client
@@ -293,25 +339,31 @@ interface PublicPlayerInfo {
 | Event | Payload | Phase |
 |-------|---------|-------|
 | `session` | `{ token, playerId, displayName }` | on connect |
-| `match_found` | `{ matchId, inviteCode, players, boardSize }` | lobby |
-| `room_created` | `{ inviteCode, matchId }` | lobby |
-| `player_joined` | `{ playerId, displayName }` | lobby |
+| `match_search_started` | `{ mode, target, waiting }` | lobby |
+| `match_search_cancelled` | `{}` | lobby |
+| `match_found` | `{ matchId, inviteCode, players, boardSize, maxPlayers, mode, hostId }` | lobby |
+| `room_created` | `{ inviteCode, matchId, maxPlayers, mode, players }` | lobby |
+| `player_joined` | `{ playerId, displayName, teamId? }` | lobby |
+| `player_left` | `{ playerId }` | waiting / finished |
+| `host_changed` | `{ hostId }` | waiting |
+| `roster_updated` | `{ players }` | waiting (after a team change) |
 | `placement_started` | `{ boardSize, timeLimit, shipDefs }` | placing |
 | `player_ready` | `{ playerId }` | placing |
 | `combat_started` | `{ turnOrder, activePlayerId, turnTimeLimit, turnEndsAt }` | placing → combat |
-| `state_sync` | `PlayerView` | on rejoin |
-| `shot_result` | `{ x, y, playerId, results }` | combat |
+| `state_sync` | `PlayerView` | on rejoin, combat start, elimination, rematch |
+| `shot_result` | `Shot` — `{ x, y, playerId, results, turnNumber, timestamp }` | combat |
 | `turn_change` | `{ activePlayerId, turnNumber, turnEndsAt }` | combat |
 | `ship_sunk` | `{ ownerId, ship }` | combat |
 | `player_eliminated` | `{ playerId, ships }` | combat |
 | `player_disconnected` | `{ playerId, reconnectTimeout }` | any |
 | `player_reconnected` | `{ playerId }` | any |
 | `match_expired` | `{ matchId }` | on failed rejoin |
-| `game_over` | `{ winner, rankings }` | combat → finished |
-| `rematch_vote` *(deferred)* | `{ playerId, accept, votesFor, votesAgainst, votesRemaining }` | finished |
-| `rematch_countdown` *(deferred)* | `{ timeout }` | finished |
-| `rematch_starting` *(deferred)* | `{ matchId }` | finished → placing |
-| `rematch_cancelled` *(deferred)* | `{}` | finished |
+| `match_abandoned` | `{ matchId }` | when nobody is left alive to win |
+| `game_over` | `{ winner, winners, winnerTeamId?, rankings, rematchTimeout }` | combat → finished |
+| `rematch_vote` | `{ playerId, accept, votesFor, votesAgainst, votesRemaining }` | finished |
+| `rematch_countdown` | `{ timeout }` | finished (majority reached) |
+| `rematch_starting` | `{ matchId }` | finished → placing |
+| `rematch_cancelled` | `{}` | finished |
 | `time_sync_response` | `{ clientTime, serverTime }` | any |
 | `error` | `{ code, message }` | any |
 
@@ -329,8 +381,13 @@ interface PublicPlayerInfo {
 ### Shot Firing
 - Must be the active player's turn
 - Coordinates must be within board bounds
-- Cannot fire at a cell you've already fired at
-- Player must be alive
+- Cannot fire at a cell already taken — by you in a free-for-all, by anyone on your team in teams mode
+- Player must be alive (eliminated players are spectators)
+
+### Lobby
+- Room size is clamped to 2–6
+- Teams mode requires at least one captain on each side to start
+- A side cannot exceed half the room size
 
 ---
 
@@ -341,7 +398,14 @@ interface PublicPlayerInfo {
 | Player fires at cell with 2+ enemy ships | All ships are hit. One `shot_result` with multiple `HitResult` entries. One bonus turn (not one per hit). |
 | Player fires at cell with own **live** ship | Legal shot. You never damage yourself. Miss unless an enemy ship also occupies the cell. |
 | Player fires at cell with own sunk ship | Legal shot. Same as above — self ships are ignored for hit detection. |
-| All remaining players disconnect simultaneously | Match is abandoned after all reconnect windows expire. No winner. |
-| Player tries to rejoin after elimination | Rejected. They can spectate (future feature) or return to lobby. |
-| Room creator disconnects before starting | Room stays open. Host role is not reassigned — the creator must reconnect to start the game. |
+| Player fires at cell with a teammate's ship | Legal shot, no damage to the teammate. If an enemy shares the cell, only the enemy is hit. |
+| Teammate fires at a cell an ally already took | Rejected with `ALREADY_FIRED`. The team shares one shot map. |
+| Rejected shot (any reason) | Turn is not consumed and the turn timer keeps running. The player fires again with the time they had left. |
+| All remaining players disconnect simultaneously | Match is abandoned after all reconnect windows expire. No winner — `match_abandoned` is broadcast rather than leaving the room frozen. |
+| Every survivor is disconnected but their windows haven't expired | The turn still passes to one of them; their timer runs and auto-fire keeps the match moving. |
+| Player tries to rejoin after elimination | Allowed, as a spectator. Full public state is restored; no live ship positions. |
+| Room creator disconnects before starting | Host passes to the next connected player and `host_changed` is broadcast, so the room isn't stuck waiting on someone who left. |
 | Only 1 player in room and they start | Rejected. Minimum 2 players required. |
+| Teams match started with an empty side | Rejected with `TEAMS_UNBALANCED`. |
+| Quick match party loses players before seating | Match is torn down and the survivors are re-queued rather than started into a dead room. |
+| Fewer than 2 players accept a rematch | Cancelled. Everyone returns to the lobby. |

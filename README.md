@@ -1,17 +1,29 @@
 # Battleship Royale
 
-A multiplayer Battleship game where all players share one ocean. Place your ships, take turns firing shots, and be the last captain standing. Built with Node.js, React, and Socket.IO.
+A multiplayer Battleship game where up to six players share one ocean. Place your ships, take turns firing shots, and be the last captain — or the last fleet — standing. Built with Node.js, React, and Socket.IO.
+
+## Modes
+
+**Free-for-all** — everyone for themselves, 2–6 players. You can see your own ships and nobody else's. Fleets may overlap, so one shot can hit several people at once. A hit earns a bonus turn. Last captain standing wins.
+
+**Teams** — two fleets. Teammates can't damage each other, see each other's ships, and share one shot map, so coordination is the whole game: divide the grid, don't waste a turn on a cell your ally already took. Turn order alternates between the sides so neither can fire twice in a row. Last fleet standing wins, and every survivor on it wins together.
+
+The ocean grows with the field — 10×10 for a duel, 12×12 at 3–4 players, 15×15 at 5–6.
+
+Eliminated players stay on as spectators, and a finished match opens a rematch vote.
 
 ## Quick Start
 
 ### Local development
 
 ```bash
+nvm use          # node 22, pinned in .nvmrc
+corepack enable  # pnpm comes from the packageManager field
 pnpm install
 pnpm dev
 ```
 
-Open [http://localhost:5173](http://localhost:5173) in two browser tabs. Create a room in one tab, copy the invite code, and join from the other.
+Open [http://localhost:5173](http://localhost:5173) in a few browser tabs — each tab has its own `sessionStorage`, so each is a separate player. Create a room in one, copy the invite code, and join from the others. Or hit **Quick Match** in two tabs and get paired without a code.
 
 ### Docker Compose
 
@@ -41,7 +53,9 @@ graph TB
     end
 ```
 
-The server is the single source of truth. Clients never see other players' ship positions — the `getPlayerView()` function filters all outbound data. The game engine is pure functions with zero side effects, tested independently from networking.
+The server is the single source of truth. Clients never see an opponent's ship positions — the `getPlayerView()` function filters all outbound data. In teams mode it also hands you your allies' fleets, which is the one deliberate widening of that rule and is gated on you still being alive: an eliminated player must not become an intel channel for whoever is sitting next to them.
+
+The game engine is pure functions with zero side effects, tested independently from networking. Teams aren't a fork of it — `processShot` asks "can the shooter damage this target?" instead of "is this the shooter?", which collapses back to the original question when nobody has a team.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full deep dive: technology choices, scaling path, security model, and deployment strategy.
 
@@ -73,24 +87,25 @@ This is a pnpm monorepo. The `shared` package defines all TypeScript interfaces 
 ```bash
 pnpm dev       # builds shared, then starts server + client in parallel
 pnpm build     # builds all packages
-pnpm test      # runs game engine tests (vitest)
-pnpm lint      # type-checks all packages
+pnpm test      # unit tests (vitest)
+pnpm smoke     # end-to-end checks — needs a server on :3001
+pnpm lint      # type-checks and lints all packages
 ```
 
 ## Testing
 
-The game engine (`packages/server/src/engine/game-engine.ts`) is pure functions — no networking, no state, no side effects. Every function takes input and returns a deterministic result, making them straightforward to test without mocking.
+Two layers.
+
+**`pnpm test`** — 54 unit tests, no server and no mocking. The game engine (`packages/server/src/engine/game-engine.ts`) is pure functions, so each one is an input→output assertion: placement validation, hit resolution including multi-hit and friendly fire, elimination, win conditions for both modes, turn-order interleaving, auto-placement across every board size, and the matchmaking queue. This is what CI runs.
+
+**`pnpm smoke`** — end-to-end scripts in [`scripts/smoke/`](scripts/smoke) that drive a running server over real Socket.IO connections, one client per player, and play whole matches out. They cover what unit tests structurally can't: the event protocol, turn flow across a full field, reconnection, and the ship-privacy guarantee as it actually goes over the wire.
+
+Both layers earn their place — the smoke tests are what caught `fire_shot` stopping the turn timer before validating the shot, which let a player freeze a match by firing at an already-taken cell. Every unit test passed the whole time.
 
 ```bash
-pnpm test
+pnpm --filter @battleship/server dev   # one terminal
+pnpm smoke                             # another
 ```
-
-20 tests covering:
-- **validatePlacement** — bounds, sizes, overlap, missing ships
-- **processShot** — hits, misses, sinking, multi-hit, turn validation
-- **checkElimination** — all ships sunk detection
-- **checkGameOver** — last player standing, rankings
-- **autoPlaceShips** — random placement, partial completion
 
 ## Design Docs
 
@@ -100,6 +115,6 @@ pnpm test
 | [game-design.md](docs/game-design.md) | Game rules, phases, event protocol, state model, validation rules, edge cases |
 | [error-codes.md](docs/error-codes.md) | Every error code with triggers and implementation status |
 
-## What I'd Do Differently
+## What's Next
 
-The MVP is scoped to 2-player private rooms on a 10x10 board. See the [full writeup](docs/ARCHITECTURE.md#what-id-do-differently-with-more-time) for what comes next: quick match queue, 3-6 player support, rematch system, AI opponents, replay system, and tournament mode. Everything deferred is designed to plug in without rearchitecting.
+See the [full writeup](docs/ARCHITECTURE.md#what-id-do-differently-with-more-time): skill-aware matchmaking on top of persistent profiles, spectators who were never players, team pings, AI opponents, a replay system, and tournament mode.

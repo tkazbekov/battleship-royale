@@ -18,6 +18,7 @@ export function CombatScreen() {
   const myPlayerId = useGameStore((s) => s.myPlayerId);
   const turnNumber = useGameStore((s) => s.turnNumber);
   const turnEndsAt = useGameStore((s) => s.turnEndsAt);
+  const matchEndsAt = useGameStore((s) => s.matchEndsAt);
   const viewMode = useGameStore((s) => s.viewMode);
   const toggleViewMode = useGameStore((s) => s.toggleViewMode);
   const lastShotResult = useGameStore((s) => s.lastShotResult);
@@ -78,7 +79,8 @@ export function CombatScreen() {
           >
             {viewMode === 'combat' ? 'Fleet View' : 'Combat View'} (Space)
           </button>
-          <Timer endsAt={turnEndsAt} label="Time" />
+          <Timer endsAt={turnEndsAt} label="Turn" />
+          {matchEndsAt && <Timer endsAt={matchEndsAt} label="Match" warn={30} />}
         </div>
       </div>
       <div className="combat__body">

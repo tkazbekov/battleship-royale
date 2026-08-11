@@ -4,6 +4,7 @@ import {
   processShot,
   checkElimination,
   checkGameOver,
+  resolveByTimeLimit,
   autoPlaceShips,
   buildTurnOrder,
   alliesOf,
@@ -509,6 +510,114 @@ describe('team mode', () => {
 
     const ffa = makeMatch([makePlayer('p1', []), makePlayer('p2', [])]);
     expect(alliesOf(ffa, 'p1')).toEqual([]);
+  });
+});
+
+describe('resolveByTimeLimit', () => {
+  it('gives it to the most hits while the match is still contested', () => {
+    // checkGameOver deliberately returns null here; the clock decides instead.
+    const state = makeMatch([
+      makePlayer('quiet', [makeShip('Patrol Boat', [[1, 1], [1, 2]])], { hits: 2, misses: 1 }),
+      makePlayer('sharp', [makeShip('Patrol Boat', [[3, 1], [3, 2]])], { hits: 9, misses: 4 }),
+      makePlayer('middling', [makeShip('Patrol Boat', [[5, 1], [5, 2]])], { hits: 5, misses: 0 }),
+    ]);
+    expect(checkGameOver(state)).toBeNull();
+
+    const result = resolveByTimeLimit(state)!;
+    expect(result.reason).toBe('time_limit');
+    expect(result.winnerId).toBe('sharp');
+    expect(result.winners).toEqual(['sharp']);
+    expect(result.rankings[0].playerId).toBe('sharp');
+  });
+
+  it('breaks a hit tie on fewest misses', () => {
+    const state = makeMatch([
+      makePlayer('spray', [makeShip('Patrol Boat', [[1, 1], [1, 2]])], { hits: 6, misses: 20 }),
+      makePlayer('precise', [makeShip('Patrol Boat', [[3, 1], [3, 2]])], { hits: 6, misses: 3 }),
+    ]);
+
+    expect(resolveByTimeLimit(state)!.winnerId).toBe('precise');
+  });
+
+  it('ignores eliminated players when picking the winner', () => {
+    const state = makeMatch([
+      makePlayer('dead', [], { alive: false, hits: 99 }),
+      makePlayer('alive', [makeShip('Patrol Boat', [[1, 1], [1, 2]])], { hits: 1 }),
+    ]);
+
+    const result = resolveByTimeLimit(state)!;
+    expect(result.winnerId).toBe('alive');
+    expect(result.rankings[0].playerId).toBe('alive');
+  });
+
+  it('always names a winner while anyone is alive', () => {
+    // Nobody has scored at all — still has to resolve rather than draw.
+    const state = makeMatch([
+      makePlayer('a', [makeShip('Patrol Boat', [[1, 1], [1, 2]])]),
+      makePlayer('b', [makeShip('Patrol Boat', [[3, 1], [3, 2]])]),
+    ]);
+
+    const result = resolveByTimeLimit(state)!;
+    expect(result.winners).toHaveLength(1);
+    expect(['a', 'b']).toContain(result.winnerId);
+  });
+
+  it('returns null when nobody is left alive', () => {
+    const state = makeMatch([
+      makePlayer('a', [], { alive: false }),
+      makePlayer('b', [], { alive: false }),
+    ]);
+    expect(resolveByTimeLimit(state)).toBeNull();
+  });
+
+  it('totals hits per side in teams mode', () => {
+    // B has the single highest scorer, but A has the better total.
+    const state = makeMatch(
+      [
+        makePlayer('a1', [makeShip('Patrol Boat', [[1, 1], [1, 2]])], { teamId: 'A', hits: 7 }),
+        makePlayer('a2', [makeShip('Patrol Boat', [[2, 1], [2, 2]])], { teamId: 'A', hits: 6 }),
+        makePlayer('b1', [makeShip('Patrol Boat', [[3, 1], [3, 2]])], { teamId: 'B', hits: 10 }),
+        makePlayer('b2', [makeShip('Patrol Boat', [[4, 1], [4, 2]])], { teamId: 'B', hits: 1 }),
+      ],
+      { settings: { ...defaultSettings, mode: 'teams', maxPlayers: 4 } },
+    );
+
+    const result = resolveByTimeLimit(state)!;
+    expect(result.winnerTeamId).toBe('A');
+    expect(result.winners.sort()).toEqual(['a1', 'a2']);
+    expect(result.rankings.slice(0, 2).every((r) => r.teamId === 'A')).toBe(true);
+  });
+
+  it('breaks a team hit tie on combined accuracy', () => {
+    const state = makeMatch(
+      [
+        makePlayer('a1', [makeShip('Patrol Boat', [[1, 1], [1, 2]])], {
+          teamId: 'A', hits: 5, misses: 30,
+        }),
+        makePlayer('b1', [makeShip('Patrol Boat', [[3, 1], [3, 2]])], {
+          teamId: 'B', hits: 5, misses: 5,
+        }),
+      ],
+      { settings: { ...defaultSettings, mode: 'teams', maxPlayers: 2 } },
+    );
+
+    expect(resolveByTimeLimit(state)!.winnerTeamId).toBe('B');
+  });
+
+  it('counts only living members toward a side total', () => {
+    // A's big scorer is dead, so their hits don't keep the side alive.
+    const state = makeMatch(
+      [
+        makePlayer('a1', [], { teamId: 'A', alive: false, hits: 50 }),
+        makePlayer('a2', [makeShip('Patrol Boat', [[1, 1], [1, 2]])], { teamId: 'A', hits: 1 }),
+        makePlayer('b1', [makeShip('Patrol Boat', [[3, 1], [3, 2]])], { teamId: 'B', hits: 4 }),
+      ],
+      { settings: { ...defaultSettings, mode: 'teams', maxPlayers: 4 } },
+    );
+
+    const result = resolveByTimeLimit(state)!;
+    expect(result.winnerTeamId).toBe('B');
+    expect(result.winners).toEqual(['b1']);
   });
 });
 

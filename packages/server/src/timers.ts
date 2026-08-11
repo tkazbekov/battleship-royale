@@ -3,6 +3,7 @@ type Timer = ReturnType<typeof setTimeout>;
 const turnTimers = new Map<string, Timer>();
 const placementTimers = new Map<string, Timer>();
 const rematchTimers = new Map<string, Timer>();
+const matchTimers = new Map<string, Timer>();
 
 export function setTurnTimer(matchId: string, timer: Timer): void {
   turnTimers.set(matchId, timer);
@@ -40,8 +41,22 @@ export function clearRematchTimer(matchId: string): void {
   }
 }
 
+/** Whole-match deadline, when the host set a time limit. */
+export function setMatchTimer(matchId: string, timer: Timer): void {
+  matchTimers.set(matchId, timer);
+}
+
+export function clearMatchTimer(matchId: string): void {
+  const timer = matchTimers.get(matchId);
+  if (timer) {
+    clearTimeout(timer);
+    matchTimers.delete(matchId);
+  }
+}
+
 export function clearMatchTimers(matchId: string): void {
   clearTurnTimer(matchId);
   clearPlacementTimer(matchId);
   clearRematchTimer(matchId);
+  clearMatchTimer(matchId);
 }

@@ -223,9 +223,13 @@ function guardedEmit(event: string, data: unknown): boolean {
   return true;
 }
 
-export function emitCreateRoom(maxPlayers?: number, mode: MatchMode = 'ffa') {
+export function emitCreateRoom(
+  maxPlayers?: number,
+  mode: MatchMode = 'ffa',
+  matchTimeLimit = 0,
+) {
   setLobbyMode('creating');
-  if (!guardedEmit('create_room', { maxPlayers, mode })) {
+  if (!guardedEmit('create_room', { maxPlayers, mode, matchTimeLimit })) {
     setLobbyMode('idle');
   }
 }

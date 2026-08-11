@@ -275,6 +275,81 @@ export function checkGameOver(state: MatchState): GameOverResult | null {
     winnerId: rankings[0]?.playerId ?? winners[0],
     winners,
     winnerTeamId,
+    reason: 'elimination',
+    rankings,
+  };
+}
+
+function accuracy(hits: number, misses: number): number {
+  return hits + misses > 0 ? hits / (hits + misses) : 0;
+}
+
+/**
+ * Decides a match that hit its time limit while still contested.
+ *
+ * Distinct from checkGameOver, which deliberately returns null while more than
+ * one side is alive. Here the clock has already decided that the match is over,
+ * so this always names a winner as long as anyone is still standing.
+ *
+ * Free-for-all: most hits, tiebreak fewest misses. Teams: the side with the
+ * higher combined hit count, tiebreak combined accuracy then ships remaining —
+ * the same criteria, aggregated per side.
+ */
+export function resolveByTimeLimit(state: MatchState): GameOverResult | null {
+  const alive = [...state.players.values()].filter((p) => p.alive);
+  if (alive.length === 0) return null;
+
+  const rankings = [...state.players.values()].map((p) => toPlayerResult(state, p));
+
+  let winners: string[];
+  let winnerTeamId: TeamId | undefined;
+
+  if (state.settings.mode === 'teams') {
+    const sides = new Map<TeamId, PlayerState[]>();
+    for (const p of alive) {
+      if (!p.teamId) continue;
+      sides.set(p.teamId, [...(sides.get(p.teamId) ?? []), p]);
+    }
+
+    const scored = [...sides.entries()].map(([teamId, members]) => {
+      const hits = members.reduce((n, p) => n + p.hits, 0);
+      const misses = members.reduce((n, p) => n + p.misses, 0);
+      const shipsLeft = members.reduce(
+        (n, p) => n + p.ships.filter((s) => !s.sunk).length,
+        0,
+      );
+      return { teamId, members, hits, misses, shipsLeft };
+    });
+
+    scored.sort(
+      (a, b) =>
+        b.hits - a.hits ||
+        accuracy(b.hits, b.misses) - accuracy(a.hits, a.misses) ||
+        b.shipsLeft - a.shipsLeft,
+    );
+
+    winnerTeamId = scored[0]?.teamId;
+    winners = scored[0]?.members.map((p) => p.id) ?? [];
+  } else {
+    const ordered = [...alive].sort(
+      (a, b) => b.hits - a.hits || a.misses - b.misses,
+    );
+    winners = ordered.length ? [ordered[0].id] : [];
+  }
+
+  rankings.sort((a, b) => {
+    const aWon = winners.includes(a.playerId);
+    const bWon = winners.includes(b.playerId);
+    if (aWon !== bWon) return aWon ? -1 : 1;
+    if (a.eliminated !== b.eliminated) return a.eliminated ? 1 : -1;
+    return b.hits - a.hits || a.misses - b.misses;
+  });
+
+  return {
+    winnerId: winners[0] ?? rankings[0].playerId,
+    winners,
+    winnerTeamId,
+    reason: 'time_limit',
     rankings,
   };
 }

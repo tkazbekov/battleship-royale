@@ -44,8 +44,19 @@ export function GameOverScreen() {
     <div className="gameover animate-in">
       <div className="gameover__card">
         <div className={`gameover__banner ${isWinner ? 'gameover__banner--win' : 'gameover__banner--lose'}`}>
-          <h1>{isWinner ? 'Victory!' : 'Defeat'}</h1>
+          <h1>
+            {gameOverResult.reason === 'time_limit'
+              ? isWinner
+                ? 'Time — you held the lead!'
+                : 'Time!'
+              : isWinner
+                ? 'Victory!'
+                : 'Defeat'}
+          </h1>
           <p className="gameover__winner-name">{winnerLine}</p>
+          {gameOverResult.reason === 'time_limit' && (
+            <p className="lobby__hint">The clock ran out — most hits took it.</p>
+          )}
         </div>
 
         <div className="gameover__rankings">

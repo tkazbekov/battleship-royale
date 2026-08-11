@@ -45,6 +45,7 @@ import {
   validatePlacement,
   processShot,
   checkGameOver,
+  resolveByTimeLimit,
   autoPlaceShips,
 } from './engine/game-engine.js';
 import {
@@ -54,6 +55,8 @@ import {
   clearPlacementTimer,
   setRematchTimer,
   clearRematchTimer,
+  setMatchTimer,
+  clearMatchTimer,
   clearMatchTimers,
 } from './timers.js';
 
@@ -173,6 +176,7 @@ function finishMatch(io: Server, matchId: string, result: GameOverResult): void 
     winner: result.winnerId,
     winners: result.winners,
     winnerTeamId: result.winnerTeamId,
+    reason: result.reason,
     mode: match.settings.mode,
     turns: match.turnNumber,
     shots: match.shots.length,
@@ -185,6 +189,7 @@ function finishMatch(io: Server, matchId: string, result: GameOverResult): void 
     winner: result.winnerId,
     winners: result.winners,
     winnerTeamId: result.winnerTeamId,
+    reason: result.reason,
     rankings: result.rankings,
     rematchTimeout: REMATCH_VOTE_TIMEOUT,
   });
@@ -314,6 +319,42 @@ function startTurnTimer(io: Server, matchId: string): void {
   setTurnTimer(matchId, timer);
 }
 
+/**
+ * Arms the whole-match clock, if the host set one. On expiry the match is
+ * resolved on the board as it stands rather than being abandoned — someone is
+ * still winning when the buzzer goes.
+ */
+function startMatchTimer(io: Server, matchId: string): void {
+  clearMatchTimer(matchId);
+
+  const match = getMatch(matchId);
+  const limit = match?.settings.matchTimeLimit ?? 0;
+  if (!match || limit <= 0) return;
+
+  match.matchEndsAt = Date.now() + limit * 1000;
+
+  const timer = setTimeout(
+    guarded('match', matchId, () => {
+      const current = getMatch(matchId);
+      if (!current || current.phase !== 'combat') return;
+
+      const result = resolveByTimeLimit(current);
+      matchLog(matchId).info({
+        event: 'match_time_expired',
+        limitSec: limit,
+        turns: current.turnNumber,
+        winners: result?.winners,
+      });
+
+      if (result) finishMatch(io, matchId, result);
+      else abandonMatch(io, matchId);
+    }),
+    limit * 1000,
+  );
+
+  setMatchTimer(matchId, timer);
+}
+
 function startPlacementTimer(io: Server, matchId: string): void {
   const match = getMatch(matchId);
   if (!match) return;
@@ -368,11 +409,14 @@ function transitionToCombat(io: Server, matchId: string): void {
   const activePlayerId = match.turnOrder[match.activeTurnIndex];
   const turnEndsAt = Date.now() + match.settings.turnTimeLimit * 1000;
 
+  startMatchTimer(io, matchId);
+
   matchLog(matchId).info({
     event: 'combat_started',
     mode: match.settings.mode,
     players: match.players.size,
     boardSize: match.boardSize,
+    matchTimeLimit: match.settings.matchTimeLimit ?? 0,
     turnOrder: match.turnOrder,
   });
 
@@ -381,6 +425,7 @@ function transitionToCombat(io: Server, matchId: string): void {
     activePlayerId,
     turnTimeLimit: match.settings.turnTimeLimit,
     turnEndsAt,
+    matchEndsAt: match.matchEndsAt ?? null,
   });
 
   for (const [playerId] of match.players) {
@@ -769,6 +814,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
     const match = createRoom(session.id, session.displayName, {
       maxPlayers: isObject(data) ? (data.maxPlayers as number | undefined) : undefined,
       mode: isObject(data) ? (data.mode as MatchMode | undefined) : undefined,
+      matchTimeLimit: isObject(data) ? data.matchTimeLimit : undefined,
     });
     session.matchId = match.id;
     socket.join(match.id);

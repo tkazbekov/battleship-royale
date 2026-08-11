@@ -17,6 +17,7 @@ import {
   TEAM_IDS,
   TEAM_NAMES,
   boardSizeForPlayers,
+  normalizeMatchTimeLimit,
   ErrorCode,
 } from '@battleship/shared';
 import { getMatch, setMatch, deleteMatch, getMatchIds } from './state-manager.js';
@@ -121,6 +122,8 @@ export function clampMaxPlayers(requested: unknown): number {
 export interface CreateRoomOptions {
   maxPlayers?: number;
   mode?: MatchMode;
+  /** Seconds; 0 or omitted means the match is uncapped. */
+  matchTimeLimit?: unknown;
 }
 
 export function createRoom(
@@ -142,6 +145,7 @@ export function createRoom(
     maxPlayers: clampMaxPlayers(options.maxPlayers),
     placementTimeLimit: PLACEMENT_TIME_LIMIT,
     turnTimeLimit: TURN_TIME_LIMIT,
+    matchTimeLimit: normalizeMatchTimeLimit(options.matchTimeLimit),
     reconnectTimeout: RECONNECT_TIMEOUT,
     isPrivate: true,
     inviteCode: code,
@@ -270,6 +274,8 @@ export function resetForRematch(match: MatchState, participantIds: string[]): vo
   match.activeTurnIndex = 0;
   match.startedAt = Date.now();
   match.finishedAt = undefined;
+  // Re-armed by the next combat start, not carried over from the last match.
+  match.matchEndsAt = undefined;
   match.rematch = undefined;
   match.boardSize = boardSizeForPlayers(match.players.size);
   match.turnOrder = buildTurnOrder([...match.players.values()], match.settings.mode);

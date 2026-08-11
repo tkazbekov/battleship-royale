@@ -10,6 +10,7 @@ import type {
   PlayerResult,
   HitResult,
   GameError,
+  GameOverReason,
   MatchMode,
   TeamId,
 } from '@battleship/shared';
@@ -55,6 +56,8 @@ export interface GameState {
   // Timers (absolute server timestamps)
   turnEndsAt: number | null;
   placementEndsAt: number | null;
+  /** Whole-match deadline, null when the match is uncapped. */
+  matchEndsAt: number | null;
 
   // Placement UI
   selectedShipType: string | null;
@@ -73,6 +76,7 @@ export interface GameState {
     winnerId: string;
     winners: string[];
     winnerTeamId?: TeamId;
+    reason: GameOverReason;
     rankings: PlayerResult[];
   } | null;
 
@@ -130,6 +134,7 @@ const initialGameState = {
   allyIds: [] as string[],
   turnEndsAt: null,
   placementEndsAt: null,
+  matchEndsAt: null,
   selectedShipType: null,
   orientation: 'horizontal' as const,
   placedShips: [],
@@ -348,6 +353,7 @@ export function applyCombatStarted(data: {
   activePlayerId: string;
   turnTimeLimit: number;
   turnEndsAt?: number;
+  matchEndsAt?: number | null;
 }) {
   useGameStore.setState((s) => ({
     phase: 'combat' as const,
@@ -356,6 +362,7 @@ export function applyCombatStarted(data: {
     turnNumber: 1,
     turnOrder: data.turnOrder,
     turnEndsAt: data.turnEndsAt ?? null,
+    matchEndsAt: data.matchEndsAt ?? null,
     viewMode: 'combat' as const,
     placementEndsAt: null,
   }));
@@ -498,6 +505,7 @@ export function applyGameOver(data: {
   winner: string;
   winners?: string[];
   winnerTeamId?: TeamId;
+  reason?: GameOverReason;
   rankings: PlayerResult[];
   rematchTimeout?: number;
 }) {
@@ -509,9 +517,11 @@ export function applyGameOver(data: {
       winnerId: data.winner,
       winners: data.winners ?? [data.winner],
       winnerTeamId: data.winnerTeamId,
+      reason: data.reason ?? 'elimination',
       rankings: data.rankings,
     },
     turnEndsAt: null,
+    matchEndsAt: null,
     rematch: data.rematchTimeout
       ? {
           endsAt: estimatedServerNow() + data.rematchTimeout * 1000,
@@ -570,6 +580,7 @@ export function applyRematchStarting(data: { matchId: string }) {
     allyShips: [],
     lastShotResult: null,
     turnNumber: 0,
+    matchEndsAt: null,
     isSpectator: false,
     isMyTurn: false,
   });
@@ -590,6 +601,7 @@ export function applyFullState(view: PlayerView) {
     hostId: view.hostId,
     maxPlayers: view.maxPlayers,
     mode: view.mode,
+    matchEndsAt: view.matchEndsAt,
     myTeamId: view.myTeamId,
     allyShips: view.allyShips,
     allyIds: view.allyIds,

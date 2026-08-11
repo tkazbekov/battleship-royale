@@ -89,6 +89,8 @@ export interface MatchState {
   createdAt: number;
   startedAt?: number;
   finishedAt?: number;
+  /** Absolute deadline for the whole match, when a time limit is set. */
+  matchEndsAt?: number;
   /** Present only while a rematch vote is open. */
   rematch?: RematchState;
 }
@@ -131,6 +133,8 @@ export interface PlayerView {
   hostId: string;
   maxPlayers: number;
   mode: MatchMode;
+  /** Absolute match deadline, or null when the match is uncapped. */
+  matchEndsAt: number | null;
   myTeamId?: TeamId;
   /**
    * Teammates' live fleets, in teams mode only. Coordination is the point of
@@ -194,11 +198,14 @@ export interface ShotOutcome {
   eliminatedPlayers: string[];
 }
 
+export type GameOverReason = 'elimination' | 'time_limit';
+
 export interface GameOverResult {
   /** First (or only) winner. In teams mode, see `winners` for the full side. */
   winnerId: string;
   winners: string[];
   winnerTeamId?: TeamId;
+  reason: GameOverReason;
   rankings: PlayerResult[];
 }
 

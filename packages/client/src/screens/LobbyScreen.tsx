@@ -4,6 +4,7 @@ import {
   MAX_PLAYERS,
   TEAM_IDS,
   TEAM_NAMES,
+  MATCH_TIME_LIMIT_OPTIONS,
   boardSizeForPlayers,
   type MatchMode,
 } from '@battleship/shared';
@@ -43,6 +44,7 @@ export function LobbyScreen() {
   const [showJoin, setShowJoin] = useState(false);
   const [roomSize, setRoomSize] = useState(MAX_PLAYERS);
   const [mode, setMode] = useState<MatchMode>('ffa');
+  const [timeLimit, setTimeLimit] = useState<number>(0);
 
   const matchMode = useGameStore((s) => s.mode);
   const myTeamId = useGameStore((s) => s.myTeamId);
@@ -64,7 +66,7 @@ export function LobbyScreen() {
   };
 
   const handleCreate = () => {
-    emitCreateRoom(roomSize, mode);
+    emitCreateRoom(roomSize, mode, timeLimit);
   };
 
   const handleJoin = () => {
@@ -239,6 +241,27 @@ export function LobbyScreen() {
             {boardSizeForPlayers(roomSize)}×{boardSizeForPlayers(roomSize)} ocean ·{' '}
             {mode === 'teams' ? 'last fleet standing' : 'last captain standing'}
           </span>
+        </div>
+        <div className="lobby__room-size">
+          <span className="lobby__room-size-label">Match clock</span>
+          <div className="lobby__room-size-options">
+            {MATCH_TIME_LIMIT_OPTIONS.map((secs) => (
+              <button
+                key={secs}
+                className={`lobby__mode-btn ${timeLimit === secs ? 'lobby__size-btn--active' : ''}`}
+                onClick={() => setTimeLimit(secs)}
+                aria-pressed={timeLimit === secs}
+              >
+                {secs === 0 ? 'Off' : `${secs / 60} min`}
+              </button>
+            ))}
+          </div>
+          {timeLimit > 0 && (
+            <span className="lobby__hint">
+              When time runs out, most hits wins
+              {mode === 'teams' ? ' — totalled per fleet' : ''}.
+            </span>
+          )}
         </div>
         <div className="lobby__actions">
           <button

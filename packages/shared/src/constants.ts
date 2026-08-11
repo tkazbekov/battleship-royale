@@ -36,6 +36,16 @@ export const RECONNECT_TIMEOUT = 30;
 /** How long a quick match search waits before giving up, in seconds. */
 export const QUEUE_TIMEOUT = 60;
 
+/**
+ * Selectable match durations in seconds. 0 means no cap — the default, so a
+ * match plays out until someone wins unless the host says otherwise.
+ */
+export const MATCH_TIME_LIMIT_OPTIONS = [0, 300, 600] as const;
+
+export function normalizeMatchTimeLimit(requested: unknown): number {
+  return MATCH_TIME_LIMIT_OPTIONS.includes(requested as never) ? (requested as number) : 0;
+}
+
 /** Full window for everyone to answer a rematch prompt. */
 export const REMATCH_VOTE_TIMEOUT = 60;
 /** Shortened window once a majority has already said yes. */

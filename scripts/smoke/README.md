@@ -25,7 +25,9 @@ suites take their target from `SMOKE_URL`.
 |--------|----------------|
 | `ffa.mjs` | 4-player free-for-all start to finish: 12×12 board, bonus turns on hits, multi-hit shots, cascading eliminations, last captain standing. Asserts every player's `state_sync` contains their own five ships and nobody else's. |
 | `teams.mjs` | 2v2: sides alternate in the turn order, firing on an ally does no damage, a cell an ally already took is rejected, each captain sees their ally's fleet and no enemy fleet, and both survivors on the last side standing win. |
-| `flows.mjs` | Quick match pairing and cancellation, the spectator flip on elimination (asserting spectators receive no live ship data), reconnecting as a spectator with full history, and a rematch resetting the room back to placement. |
+| `flows.mjs` | Quick match pairing and cancellation, the spectator flip on elimination (asserting spectators receive no live ship data), reconnecting as a spectator with full history, and a rematch resetting the room back to placement. Also floods a socket to prove the rate limiter answers once and the socket recovers. |
+| `bots.mjs` | One human and three bots play a match out unattended: bots place themselves, take their turns, and one of them wins. |
+| `tournament.mjs` | One human and seven bots run a whole free-for-all bracket to a champion: the field shrinks each round, a team format is refused rather than downgraded, no tournament match opens a rematch vote, the human spectates a group they aren't in, and the standings place all eight exactly once with points descending and nobody on zero. |
 
 They exit non-zero on the first failed assertion, so they chain with `&&`.
 

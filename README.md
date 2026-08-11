@@ -1,14 +1,16 @@
 # Battleship Royale
 
-Multiplayer Battleship where up to six players share one ocean. Node.js, React, Socket.IO.
+Multiplayer Battleship where up to twelve players share one ocean. Node.js, React, Socket.IO.
 
 ## Modes
 
-**Free-for-all** — 2–6 players, everyone for themselves. You see your own ships and nobody else's. Fleets may overlap, so one shot can hit several people at once. A hit earns a bonus turn. Last captain standing wins.
+**Free-for-all** — everyone for themselves. You see your own ships and nobody else's. Fleets may overlap, so one shot can hit several people at once. A hit earns a bonus turn. Last captain standing wins.
 
 **Teams** — 2, 3 or 4 fleets, host's choice; 6v6, 4v4v4 or 3v3v3 at a full room. Teammates can't damage each other, see each other's ships, and share one shot map. Turn order alternates between sides so neither fires twice in a row. Last fleet standing wins, and every survivor on it wins together.
 
 Up to 12 players. The board scales with the field — 10×10 for a duel up to 21×21 at twelve — holding density near 46% so a full match hits about as often as a duel.
+
+**Tournament** — a free-for-all bracket. 2–32 entrants are split into groups, each group plays a match, and its last captain standing goes through; survivors regroup until one is left. Every entrant is placed and scored on a fixed points table, so results add up across events. Drop out mid-round and a bot takes your fleet rather than spoiling the group — reconnect and you take it back.
 
 Eliminated players stay on as spectators. A finished match opens a rematch vote. The host can set a 5- or 10-minute match clock — most hits takes it if time runs out.
 
@@ -74,9 +76,9 @@ The game engine is pure functions, tested without networking. Teams aren't a for
 
 ## Testing
 
-**`pnpm test`** — 126 tests across both packages. Server: engine, matchmaking queue, rate limiter. Client: the tap resolver plus component tests that render the real screens in jsdom and drive the touch flow with real events.
+**`pnpm test`** — 160 tests across both packages. Server: engine, matchmaking queue, rate limiter, tournament bracket. Client: the tap resolver plus component tests that render the real screens in jsdom and drive the touch flow and the bracket with real events.
 
-**`pnpm smoke:ci`** — [`scripts/smoke/`](scripts/smoke) drives a real server over Socket.IO, one client per player, playing whole matches out. Covers the event protocol, turn flow, reconnection, and ship privacy as it goes over the wire.
+**`pnpm smoke:ci`** — [`scripts/smoke/`](scripts/smoke) drives a real server over Socket.IO, one client per player, playing whole matches out. Covers the event protocol, turn flow, reconnection, ship privacy, bots and a whole tournament run to a champion, as it all goes over the wire.
 
 Both run in CI.
 

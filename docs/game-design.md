@@ -9,6 +9,8 @@ Two modes:
 - **Free-for-all** — everyone for themselves. Last captain standing wins.
 - **Teams** — 2, 3 or 4 fleets. Teammates can't damage each other, see each other's ships, and share one shot map. Last fleet standing wins.
 
+Matches can be played standalone or as rounds of a **free-for-all tournament** — see below.
+
 ---
 
 ## Players
@@ -141,6 +143,29 @@ Spectators are **never** sent live ship positions, including their old teammates
 2. If the match clock runs out (optional, host-selected, default: off) — see below.
 
 Rankings put survivors first, then the winning side, then order by hits and fewest misses. `game_over` carries a `reason` of `elimination` or `time_limit`.
+
+### Free-for-all tournament
+
+A bracket of ordinary free-for-all matches. Entrants are split into groups; each group plays one match and its last captain standing goes through. Survivors are regrouped and play again until one is left.
+
+- **Field:** 2–32 entrants, humans and bots mixed. The host sets the group size (2–12, default 4).
+- **Rounds:** groups are dealt round-robin, so sizes differ by at most one — 5 entrants make a 3 and a 2, never a 4 and a 1. A group of one is a bye and advances unplayed. Survivors per round are `ceil(n / groupSize)`, always fewer than the field, so the bracket terminates.
+- **Inside a group** nothing changes: placement, combat, the match clock and elimination work exactly as they do standalone.
+- **No rematch vote.** A tournament match ends straight into the bracket — what happens next is the bracket's decision.
+- **Spectating** widens: between rounds you can watch any live group, not just one you were knocked out of. Spectators see shot history and sunk ships only, and every round re-places fleets from scratch, so watching a future opponent reveals nothing about where their ships will be.
+
+**Dropouts hand over.** In a standalone match the 30s reconnect window ends in elimination. In a tournament that would spoil the round for everyone else in the group, so the player is converted to a Veteran bot instead — same ships, same damage, still alive. Reconnecting within the round takes the fleet back mid-match. They remain an entrant and keep their standing.
+
+**Standings and points.** Every entrant is placed, not just the champion:
+
+1. Champion first.
+2. Then a later exit beats an earlier one — how far you got is the primary signal.
+3. Within a round: more hits, then fewer misses.
+4. Display name as a final tiebreak, so the order never depends on iteration.
+
+Points come from a fixed table by place — `15, 10, 7, 5, 4, 3, 2, 2, 1, 1, 1, 1`, and 1 for anything below. Fixed rather than scaled by field size, so a win is worth the same wherever it happens and results stay comparable across events — what a meta-tournament summing several events depends on. Everyone scores at least 1.
+
+Bots are entrants and score like anyone else; a human whose fleet a bot took over keeps their identity, stats and points.
 
 ### Match Clock *(optional)*
 
@@ -332,6 +357,13 @@ interface PublicPlayerInfo {
 | `leave_match` | `{}` | any |
 | `vote_rematch` | `{ accept: boolean }` | finished |
 | `time_sync` | `{ t }` | any |
+| `create_tournament` | `{ format: 'ffa', groupSize?, matchTimeLimit? }` | lobby |
+| `join_tournament` | `{ code }` | lobby |
+| `add_tournament_bot` | `{}` | tournament lobby (host only) |
+| `remove_tournament_bot` | `{ entrantId }` | tournament lobby (host only) |
+| `start_tournament` | `{}` | tournament lobby (host only) |
+| `spectate_match` | `{ matchId }` | tournament running (a match you're not in) |
+| `leave_tournament` | `{}` | any |
 
 ### Server → Client
 
@@ -361,11 +393,13 @@ interface PublicPlayerInfo {
 | `player_reconnected` | `{ playerId }` | any |
 | `match_expired` | `{ matchId }` | on failed rejoin |
 | `match_abandoned` | `{ matchId }` | when nobody is left alive to win |
-| `game_over` | `{ winner, winners, winnerTeamId?, reason, rankings, rematchTimeout }` | combat → finished |
+| `game_over` | `{ winner, winners, winnerTeamId?, reason, rankings, rematchTimeout? }` | combat → finished. `rematchTimeout` is absent in a tournament match |
 | `rematch_vote` | `{ playerId, accept, votesFor, votesAgainst, votesRemaining }` | finished |
 | `rematch_countdown` | `{ timeout }` | finished (majority reached) |
 | `rematch_starting` | `{ matchId }` | finished → placing |
 | `rematch_cancelled` | `{}` | finished |
+| `tournament_state` | `TournamentView` — bracket, entrants, `myMatchId` | tournament (per viewer) |
+| `tournament_finished` | `{ championId, standings }` | tournament → finished |
 | `time_sync_response` | `{ clientTime, serverTime }` | any |
 | `error` | `{ code, message }` | any |
 
@@ -387,7 +421,7 @@ interface PublicPlayerInfo {
 - Player must be alive (eliminated players are spectators)
 
 ### Lobby
-- Room size is clamped to 2–6
+- Room size is clamped to 2–12
 - Teams mode requires at least one captain on each side to start
 - A side cannot exceed half the room size
 

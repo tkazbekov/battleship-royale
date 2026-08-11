@@ -55,6 +55,7 @@ battleship-royale/
 │   │   │   ├── connection.ts     # session middleware, token handshake, stale cleanup
 │   │   │   ├── match-manager.ts  # room lifecycle, invite codes, teams, rematch reset
 │   │   │   ├── matchmaking.ts    # quick match queue
+│   │   │   ├── tournament.ts     # bracket, standings, points — pure over entrant ids
 │   │   │   ├── state-manager.ts  # in-memory match store, getPlayerView()
 │   │   │   ├── handlers.ts       # socket event handlers, error boundary
 │   │   │   ├── logger.ts         # pino — stdout + rotating file, crash-safe
@@ -66,11 +67,11 @@ battleship-royale/
 │   │   └── Dockerfile
 │   └── client/
 │       └── src/
-│           ├── App.tsx           # phase router (lobby/placing/combat/finished)
+│           ├── App.tsx           # phase router (bracket/lobby/placing/combat/finished)
 │           ├── socket.ts         # Socket.IO connection + event wiring
 │           ├── store.ts          # Zustand store
 │           ├── time-sync.ts      # server clock offset estimation
-│           ├── screens/          # Lobby, Placement, Combat, GameOver
+│           ├── screens/          # Lobby, Tournament, Placement, Combat, GameOver
 │           ├── components/       # Board, Cell, ShipTray, PlayerList, Timer
 │           └── hooks/            # useTimer, useKeyboardShortcut
 ├── scripts/smoke/            # end-to-end checks
@@ -134,6 +135,24 @@ The queue (`matchmaking.ts`) is plain operations over an in-memory map, isolated
 
 **Cleanup:** matches are removed once `finished` and empty. A 60s sweep collects abandoned matches, judged on **humans** — bots are permanently connected, so asking whether every *player* had gone would leave a bot match running forever with live timers. Note the sweep interval and the 60s staleness threshold compound: cleanup lands up to two minutes after the last human leaves. `clearMatchTimers()` clears all four timer slots.
 
+### Tournament
+
+A tournament is the first thing that outlives a match, so it lives in its own map beside `matches`, referenced back from `MatchState.tournamentId` / `roundIndex` so a finishing match can find its bracket.
+
+```typescript
+planRound(entrantIds, groupSize, shuffleFn?): string[][]
+recordResult(t, matchId, result): boolean      // true when the round is done
+computeStandings(t): TournamentStanding[]
+```
+
+Pure, with an injectable shuffle so a bracket runs deterministically in tests — the same seam `buildTurnOrder` has.
+
+**Everything here handles entrant ids and never looks inside an entrant.** An `Entrant` carries `playerIds: string[]` — one player under the free-for-all format, a roster under a team format. `planRound`, `recordResult`, `computeStandings` and `pointsForPlace` would not change; only round *setup*, which turns a group into a match, knows an entrant is a single player. `format: 'ffa' | 'teams'` exists on the tournament with `'teams'` refused at creation, so the seam can't be mistaken for a working feature.
+
+**Orchestration** sits in `handlers.ts`: a round opens one match per group through the existing `createRoom`, tags it, and starts it; `finishMatch` reports a tagged match's winner to the bracket instead of opening a rematch vote. Byes advance without a match. The tournament stores results, never a live pointer into a match that may already have been swept.
+
+**Lifecycle.** Tournaments outlive their matches, so nothing existing would ever collect them — the same leak bots created for matches, one level up. `cleanupStaleTournaments` drops any whose human entrants have all disconnected, and finished ones after a 10-minute grace period so results can still be read. Judged on humans: a bracket of bots has nobody to show a result to.
+
 ### GameEngine
 
 Pure functions — no state, no I/O, no networking.
@@ -180,6 +199,12 @@ export function getPlayerView(matchId: string, playerId: string): PlayerView | n
 The same rule governs `ally_placement` during placement (see below): it is sent to living teammates' sockets individually, never to the match room.
 
 Clients apply ally damage incrementally from `shot_result`, so the full ally view is rebuilt only on events that already carry a `state_sync`.
+
+```typescript
+export function getSpectatorView(matchId: string): PlayerView | null
+```
+
+The public slice of a match for someone not in it, used by tournament spectating. `myShips: []`, `allyShips: []`, `isSpectator: true` — shots and sunk ships only, which are already public. No live position is ever included for anyone, and every match re-places fleets from scratch, so watching a future opponent's group reveals nothing.
 
 Match state is roughly 5–10KB per match with full shot history. A server restart loses live matches.
 
@@ -393,7 +418,7 @@ Per socket, not per client: someone opening many connections gets many buckets. 
 
 ## Testing
 
-**Unit (`pnpm test`).** Server: GameEngine, matchmaking queue, rate limiter — pure, no mocking. Client: the tap resolver, plus component tests rendering the real screens in jsdom to drive the touch flow. 126 tests across both packages.
+**Unit (`pnpm test`).** Server: GameEngine, matchmaking queue, rate limiter, tournament bracket — pure, no mocking. Client: the tap resolver, plus component tests rendering the real screens in jsdom to drive the touch flow and the bracket. 160 tests across both packages.
 
 **Smoke (`pnpm smoke:ci`).** `scripts/smoke/` drives a real server over Socket.IO, one client per player, playing whole matches out. `run.mjs` owns the server lifecycle. `pnpm smoke` targets an already-running server on 3001 for local iteration.
 
@@ -438,6 +463,28 @@ Touch flow (client)          # real screens in jsdom, real events
 ├── second tap elsewhere re-aims
 ├── taps ignored when it isn't your turn
 └── synthetic mouseenter after a tap must not reach the ghost
+
+Tournament                   # bracket, standings, points — injected shuffle
+├── planRound()              every entrant in exactly one group
+│                            sizes within one of each other · 5 → 3+2, not 4+1
+│                            one group once the field fits · group size < 2 clamped
+│                            survivors always fewer than entrants (2–32, sizes 2/3/4/6)
+├── recordResult()           round completes only when every group has
+│                            losers stamped with their round · byes advance unplayed
+│                            hits accumulate across rounds · a replayed result ignored
+├── computeStandings()       champion first · later exit outranks earlier
+│                            hits then misses within a round · strict total order
+├── pointsForPlace()         matches the table · descends · never below 1, past its end
+└── cleanup()                keeps one someone is watching · drops one whose humans left
+                             bots don't count as watchers · finished held for a TTL
+
+Tournament screen (client)   # real screens in jsdom
+├── lobby: code shown, host starts, guest gets no controls
+├── a field of one can't start
+├── Watch offered on a live group you aren't in — and nowhere else
+├── tells you which round knocked you out
+├── standings list every entrant with their points
+└── routing: bracket between rounds, your own match takes over, back after
 
 RateLimiter                  # injected clock, so these assert arithmetic
 ├── full burst allowed, next denied
@@ -527,9 +574,10 @@ Prometheus + Grafana. Metrics: connection count (gauge), match creation rate, ma
 | Matchmaking | Private rooms with invite codes, quick match queue with 60s timeout |
 | Match clock | Optional 5/10 minute cap; most hits wins, totalled per side in teams |
 | Team placement | Allies see each other's fleets as they place, with overlaps flagged |
-| Spectating | Eliminated players spectate; no live ship data reaches them |
+| Tournaments | Free-for-all group knockout, 2–32 entrants; every entrant placed and scored |
+| Spectating | Eliminated players spectate, and tournament entrants can watch any live group; no live ship data reaches them |
 | Rematch | Vote-based, window shortens on majority |
-| Disconnection | 30s reconnect window, phase-aware; rejoin as spectator after elimination |
+| Disconnection | 30s reconnect window, phase-aware; rejoin as spectator after elimination. In a tournament a bot takes the fleet instead, and hands it back on reconnect |
 | Timers | Server-authoritative, client syncs via `time_sync` |
 | Observability | Structured JSON to stdout and a rotating file, flushed on crash |
 | Error handling | Every socket event and timer callback behind a boundary |
@@ -566,4 +614,6 @@ Prometheus + Grafana. Metrics: connection count (gauge), match creation rate, ma
 
 **Team pings.** Teams share intel but have no way to talk about it; a "focus here" ping on the shared board covers most of what voice would.
 
-**Tournament mode.** Bracket elimination across matches — the natural point to introduce the message broker.
+**Team tournament.** The bracket already handles entrants rather than players, so this is a mapping change: an entrant becomes a roster of up to 6, and a group of two entrants is a 6v6 match — 12 players, the existing cap, no capacity work. 16 teams of six falls out of the same code. What's missing is roster management in the tournament lobby (invite to a team, pick a fleet) and round setup that seeds a match with two rosters instead of N solo players.
+
+**Season table.** `tournament_finished` already carries points per entrant in the shape a season layer needs; summing several events across time needs persistence and identity, both of which are gaps above.

@@ -83,6 +83,21 @@ player keeps whatever time was left to fire a legal shot.
 
 ---
 
+## Tournament
+
+| Code | Description | Trigger | Status |
+|------|-------------|---------|--------|
+| `TOURNAMENT_NOT_FOUND` | No such tournament | `join_tournament` with an unknown code, or a tournament event from a player who isn't in one | Active |
+| `TOURNAMENT_IN_PROGRESS` | Already started | `join_tournament` or a host setting change after the first round opened | Active |
+| `TOURNAMENT_FULL` | At the entrant cap | `join_tournament` or `add_tournament_bot` at 32 entrants | Active |
+| `UNSUPPORTED_FORMAT` | Format not implemented | `create_tournament` with `format: 'teams'`. Refused outright rather than silently downgraded to free-for-all | Active |
+| `NOT_HOST` | Host-only action | `add_tournament_bot`, `remove_tournament_bot` or `start_tournament` from a guest | Active |
+| `NOT_ENOUGH_PLAYERS` | Field of one | `start_tournament` with fewer than 2 entrants | Active |
+| `ALREADY_IN_MATCH` | Already committed | `create_tournament`/`join_tournament` while in a match or another tournament, or `spectate_match` on a match you're playing in | Active |
+| `MATCH_NOT_FOUND` | Not watchable | `spectate_match` for a match outside your tournament | Active |
+
+---
+
 ## Match / Reconnection
 
 | Code | Description | Trigger | Status |

@@ -58,6 +58,7 @@ battleship-royale/
 │   │   │   ├── state-manager.ts  # in-memory match store, getPlayerView()
 │   │   │   ├── handlers.ts       # socket event handlers, error boundary
 │   │   │   ├── logger.ts         # pino — stdout + rotating file, crash-safe
+│   │   │   ├── rate-limit.ts     # per-socket token bucket
 │   │   │   ├── timers.ts         # turn, placement, rematch and match-clock timers
 │   │   │   └── engine/game-engine.ts   # pure game logic
 │   │   └── Dockerfile
@@ -353,13 +354,23 @@ See [Error Codes Reference](./error-codes.md).
 - Actions: correct phase, player in match
 - Payloads: shape-checked before reaching game logic (`INVALID_PAYLOAD`)
 
+**Rate limiting.** A token bucket per socket — 30 burst, 15/sec sustained, tunable with `RATE_LIMIT_CAPACITY` and `RATE_LIMIT_REFILL_PER_SEC`. Over-budget events are dropped, and `RATE_LIMITED` is returned at most once every 2s.
+
+The budget exists to bound the **log**, more than the CPU. Every rejection writes an `action_rejected` line, so an unthrottled client wrote a line per event into the rotating file and pushed real match history out of retention. Measured: 1000 flooded events now produce 32 log lines instead of 1000.
+
+That's also why the limiter's own notice is throttled — replying and logging on every blocked event would reproduce the flood it exists to stop.
+
+`placement_preview` is exempt (its own 150ms guard; sharing the bucket would let streaming placements starve real actions), as is `disconnect` (dropping it would leave a player marked connected forever).
+
+Per socket, not per client: someone opening many connections gets many buckets. See Gaps.
+
 **Sessions.** UUIDv4 tokens, not guessable. Cleaned up after 24h of inactivity.
 
 ---
 
 ## Testing
 
-**Unit (`pnpm test`).** GameEngine and the matchmaking queue. No server, no mocking. 74 tests.
+**Unit (`pnpm test`).** GameEngine and the matchmaking queue. No server, no mocking. 81 tests.
 
 **Smoke (`pnpm smoke:ci`).** `scripts/smoke/` drives a real server over Socket.IO, one client per player, playing whole matches out. `run.mjs` owns the server lifecycle. `pnpm smoke` targets an already-running server on 3001 for local iteration.
 
@@ -390,6 +401,14 @@ MatchmakingQueue
 ├── modes and party sizes in separate buckets
 ├── cancel / disconnect removes
 └── expiry across all buckets
+
+RateLimiter                  # injected clock, so these assert arithmetic
+├── full burst allowed, next denied
+├── refills at the configured rate
+├── fractional accumulation (100ms at 15/sec is one token, not zero)
+├── never banks past capacity while idle
+├── a flood doesn't dig a hole that delays recovery
+└── a backwards clock grants nothing
 ```
 
 ---
@@ -476,6 +495,7 @@ Prometheus + Grafana. Metrics: connection count (gauge), match creation rate, ma
 | Timers | Server-authoritative, client syncs via `time_sync` |
 | Observability | Structured JSON to stdout and a rotating file, flushed on crash |
 | Error handling | Every socket event and timer callback behind a boundary |
+| Rate limiting | Token bucket per socket, env-tunable |
 | CI | Lint, unit tests, build, smoke tests on every push |
 | Persistence | None — in-memory only |
 
@@ -485,7 +505,7 @@ Prometheus + Grafana. Metrics: connection count (gauge), match creation rate, ma
 |-----|------|
 | Persistence | A restart loses live matches |
 | Auth / profiles | Anonymous sessions only, so no history or skill rating |
-| Rate limiting | `RATE_LIMITED` is defined and unused. `placement_preview` has its own interval guard; nothing else throttles a chatty client |
+| Connection flooding | Limiting is per socket, so opening many connections multiplies the budget. Needs per-IP limits and a trustworthy client address |
 | Mobile layout | The board scales, but the UI targets desktop and touch is unhandled |
 | Multi-team | Two fleets only; no 2v2v2 |
 | Open spectating | Only eliminated players can watch; no spectate-from-a-link |
@@ -496,7 +516,7 @@ Prometheus + Grafana. Metrics: connection count (gauge), match creation rate, ma
 
 **Mobile and touch.** Tap-to-place with an explicit rotate control, drag-to-aim, and a layout that reflows below the board rather than beside it.
 
-**Rate limiting.** Per-socket token bucket on inbound events, activating `RATE_LIMITED`.
+**Per-IP connection limiting.** Per-socket buckets don't stop someone opening many sockets. Needs a connection-rate guard and a concurrent-socket cap keyed on the client address — which means trusting `X-Forwarded-For` behind nginx and refusing to trust it otherwise, so it needs a `TRUST_PROXY` flag to be more than theatre.
 
 **Open spectating.** A `role` field on the connection (`player` | `spectator`); the connection layer drops action events from spectators, and `getPlayerView()` already filters correctly. For large audiences, a fan-out relay so the game server isn't managing thousands of broadcast connections.
 

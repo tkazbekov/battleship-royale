@@ -72,7 +72,7 @@ The game engine is pure functions, tested without networking. Teams aren't a for
 
 ## Testing
 
-**`pnpm test`** — 74 unit tests. Engine and matchmaking queue, no server, no mocking.
+**`pnpm test`** — 81 unit tests. Engine and matchmaking queue, no server, no mocking.
 
 **`pnpm smoke:ci`** — [`scripts/smoke/`](scripts/smoke) drives a real server over Socket.IO, one client per player, playing whole matches out. Covers the event protocol, turn flow, reconnection, and ship privacy as it goes over the wire.
 

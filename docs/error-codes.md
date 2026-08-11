@@ -4,6 +4,8 @@ All errors are delivered via the `error` Socket.IO event, to the player who caus
 
 Every rejection is logged server-side at `warn` with its code, player and match (`event: "action_rejected"`). `error`-level lines are reserved for thrown exceptions, so the level genuinely means "a bug ran here".
 
+`RATE_LIMITED` is the exception to both: limited events are **dropped**, not queued or answered individually, and the code is returned at most once every 2 seconds per socket. Replying to every blocked event would make the response the flood. `placement_preview` and `disconnect` are never limited — the first has its own interval guard, the second must always be processed or the player stays marked connected.
+
 ```typescript
 interface GameError {
   code: string;
@@ -96,5 +98,5 @@ player keeps whatever time was left to fire a legal shot.
 | Code | Description | Trigger | Status |
 |------|-------------|---------|--------|
 | `INTERNAL_ERROR` | Unexpected server error | A handler threw. Caught by the error boundary, logged at `error` with the event name, player and match, and answered with this generic code | Active |
-| `RATE_LIMITED` | Too many requests | Client sending actions faster than expected | *Reserved* — not yet implemented |
+| `RATE_LIMITED` | Too many requests | A socket exceeded its inbound event budget (30 burst, 15/sec) | Active |
 | `INVALID_PAYLOAD` | Malformed event payload | Missing required fields, wrong types | Active — every client event is shape-checked before it reaches game logic |

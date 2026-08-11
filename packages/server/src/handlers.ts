@@ -16,6 +16,7 @@ import {
   ErrorCode,
 } from '@battleship/shared';
 import { type Session, getSessionByPlayerId } from './connection.js';
+import { log, matchLog } from './logger.js';
 import {
   createRoom,
   findMatchByInviteCode,
@@ -54,7 +55,59 @@ import {
 } from './timers.js';
 
 function emitError(socket: Socket, code: ErrorCode, message: string): void {
+  const session = socket.data.session as Session | undefined;
+  log().warn({
+    event: 'action_rejected',
+    code,
+    message,
+    playerId: session?.id,
+    matchId: session?.matchId ?? undefined,
+  });
   socket.emit('error', { code, message });
+}
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+type SocketHandler = (...args: any[]) => void;
+
+/**
+ * Registers a socket handler behind a catch-all. A thrown error is logged with
+ * context and answered with INTERNAL_ERROR, instead of becoming an
+ * uncaughtException that takes the process — and every live match — with it.
+ */
+function safeOn(socket: Socket, event: string, handler: SocketHandler): void {
+  socket.on(event, (...args: unknown[]) => {
+    try {
+      handler(...args);
+    } catch (err) {
+      const session = socket.data.session as Session | undefined;
+      log().error({
+        event: 'handler_failed',
+        socketEvent: event,
+        playerId: session?.id,
+        matchId: session?.matchId ?? undefined,
+        err,
+      });
+      socket.emit('error', {
+        code: ErrorCode.INTERNAL_ERROR,
+        message: 'Something went wrong handling that action',
+      });
+    }
+  });
+}
+
+/**
+ * Same guard for timer callbacks. These are riskier than socket handlers:
+ * they aren't attached to any connection, so a throw here has nothing to catch
+ * it and kills the server outright.
+ */
+function guarded(event: string, matchId: string, fn: () => void): () => void {
+  return () => {
+    try {
+      fn();
+    } catch (err) {
+      log().error({ event: 'timer_failed', timer: event, matchId, err });
+    }
+  };
 }
 
 function isObject(v: unknown): v is Record<string, unknown> {
@@ -111,6 +164,20 @@ function finishMatch(io: Server, matchId: string, result: GameOverResult): void 
   match.phase = 'finished';
   match.finishedAt = Date.now();
   clearMatchTimers(matchId);
+
+  matchLog(matchId).info({
+    event: 'match_finished',
+    winner: result.winnerId,
+    winners: result.winners,
+    winnerTeamId: result.winnerTeamId,
+    mode: match.settings.mode,
+    turns: match.turnNumber,
+    shots: match.shots.length,
+    durationSec: match.startedAt
+      ? Math.round((match.finishedAt - match.startedAt) / 1000)
+      : undefined,
+  });
+
   io.to(matchId).emit('game_over', {
     winner: result.winnerId,
     winners: result.winners,
@@ -171,6 +238,13 @@ function abandonMatch(io: Server, matchId: string): void {
   match.finishedAt = Date.now();
   clearMatchTimers(matchId);
 
+  matchLog(matchId).warn({
+    event: 'match_abandoned',
+    phase: match.phase,
+    turns: match.turnNumber,
+    players: match.players.size,
+  });
+
   io.to(matchId).emit('match_abandoned', { matchId });
 }
 
@@ -210,25 +284,29 @@ function startTurnTimer(io: Server, matchId: string): void {
   const ms = match.settings.turnTimeLimit * 1000;
   const activePlayerId = match.turnOrder[match.activeTurnIndex];
 
-  const timer = setTimeout(() => {
-    const current = getMatch(matchId);
-    if (!current || current.phase !== 'combat') return;
-    if (current.turnOrder[current.activeTurnIndex] !== activePlayerId) return;
+  const timer = setTimeout(
+    guarded('turn', matchId, () => {
+      const current = getMatch(matchId);
+      if (!current || current.phase !== 'combat') return;
+      if (current.turnOrder[current.activeTurnIndex] !== activePlayerId) return;
 
-    const existingShots = current.shots
-      .filter((s) => s.playerId === activePlayerId)
-      .map((s) => ({ x: s.x, y: s.y }));
+      const existingShots = current.shots
+        .filter((s) => s.playerId === activePlayerId)
+        .map((s) => ({ x: s.x, y: s.y }));
 
-    const occupied = new Set(existingShots.map((s) => `${s.x},${s.y}`));
-    let x = 0, y = 0;
-    for (let attempts = 0; attempts < 200; attempts++) {
-      x = Math.floor(Math.random() * current.boardSize) + 1;
-      y = Math.floor(Math.random() * current.boardSize) + 1;
-      if (!occupied.has(`${x},${y}`)) break;
-    }
+      const occupied = new Set(existingShots.map((s) => `${s.x},${s.y}`));
+      let x = 0, y = 0;
+      for (let attempts = 0; attempts < 200; attempts++) {
+        x = Math.floor(Math.random() * current.boardSize) + 1;
+        y = Math.floor(Math.random() * current.boardSize) + 1;
+        if (!occupied.has(`${x},${y}`)) break;
+      }
 
-    handleShotLogic(io, matchId, activePlayerId, x, y);
-  }, ms);
+      matchLog(matchId).info({ event: 'turn_expired', playerId: activePlayerId, x, y });
+      handleShotLogic(io, matchId, activePlayerId, x, y);
+    }),
+    ms,
+  );
 
   setTurnTimer(matchId, timer);
 }
@@ -239,31 +317,39 @@ function startPlacementTimer(io: Server, matchId: string): void {
 
   const ms = match.settings.placementTimeLimit * 1000;
 
-  const timer = setTimeout(() => {
-    const current = getMatch(matchId);
-    if (!current || current.phase !== 'placing') return;
+  const timer = setTimeout(
+    guarded('placement', matchId, () => {
+      const current = getMatch(matchId);
+      if (!current || current.phase !== 'placing') return;
 
-    for (const [playerId, player] of current.players) {
-      if (!player.placementReady) {
-        const existing: ShipPlacement[] = player.ships.map((ship) => ({
-          type: ship.type,
-          origin: ship.cells[0],
-          direction: ship.cells.length > 1 && ship.cells[1].x !== ship.cells[0].x
-            ? 'horizontal' as const
-            : 'vertical' as const,
-        }));
-        const placements = autoPlaceShips(current.boardSize, existing);
-        const result = validatePlacement(current.boardSize, placements);
-        if (result.ok) {
-          player.ships = result.data;
-          player.placementReady = true;
-          io.to(matchId).emit('player_ready', { playerId });
+      for (const [playerId, player] of current.players) {
+        if (!player.placementReady) {
+          const existing: ShipPlacement[] = player.ships.map((ship) => ({
+            type: ship.type,
+            origin: ship.cells[0],
+            direction: ship.cells.length > 1 && ship.cells[1].x !== ship.cells[0].x
+              ? 'horizontal' as const
+              : 'vertical' as const,
+          }));
+          const placements = autoPlaceShips(current.boardSize, existing);
+          const result = validatePlacement(current.boardSize, placements);
+          if (result.ok) {
+            player.ships = result.data;
+            player.placementReady = true;
+            matchLog(matchId).info({
+              event: 'placement_autofilled',
+              playerId,
+              placed: placements.length - existing.length,
+            });
+            io.to(matchId).emit('player_ready', { playerId });
+          }
         }
       }
-    }
 
-    transitionToCombat(io, matchId);
-  }, ms);
+      transitionToCombat(io, matchId);
+    }),
+    ms,
+  );
 
   setPlacementTimer(matchId, timer);
 }
@@ -278,6 +364,14 @@ function transitionToCombat(io: Server, matchId: string): void {
 
   const activePlayerId = match.turnOrder[match.activeTurnIndex];
   const turnEndsAt = Date.now() + match.settings.turnTimeLimit * 1000;
+
+  matchLog(matchId).info({
+    event: 'combat_started',
+    mode: match.settings.mode,
+    players: match.players.size,
+    boardSize: match.boardSize,
+    turnOrder: match.turnOrder,
+  });
 
   io.to(matchId).emit('combat_started', {
     turnOrder: match.turnOrder,
@@ -327,6 +421,17 @@ function handleShotLogic(
   };
   match.shots.push(shot);
 
+  const mlog = matchLog(matchId);
+  mlog.info({
+    event: 'shot_fired',
+    playerId,
+    x,
+    y,
+    hit: results.length > 0,
+    hits: results.filter((r) => r.hit).length,
+    turnNumber: match.turnNumber,
+  });
+
   // Send the whole Shot: the client builds its local shot history from this
   // payload and was previously recording turnNumber/timestamp as undefined.
   io.to(matchId).emit('shot_result', shot);
@@ -335,6 +440,12 @@ function handleShotLogic(
     const target = match.players.get(sunkResult.targetPlayerId);
     const sunkShip = target?.ships.find((s) => s.type === sunkResult.shipType && s.sunk);
     if (sunkShip) {
+      mlog.info({
+        event: 'ship_sunk',
+        ownerId: sunkResult.targetPlayerId,
+        sunkBy: playerId,
+        shipType: sunkShip.type,
+      });
       io.to(matchId).emit('ship_sunk', {
         ownerId: sunkResult.targetPlayerId,
         ship: sunkShip,
@@ -345,6 +456,12 @@ function handleShotLogic(
   for (const eliminatedId of eliminatedPlayers) {
     const eliminated = match.players.get(eliminatedId);
     if (eliminated) {
+      mlog.info({
+        event: 'player_eliminated',
+        playerId: eliminatedId,
+        eliminatedBy: playerId,
+        turnNumber: match.turnNumber,
+      });
       io.to(matchId).emit('player_eliminated', {
         playerId: eliminatedId,
         ships: eliminated.ships,
@@ -382,8 +499,10 @@ function handleShotLogic(
 function leaveWaitingRoom(io: Server, socket: Socket, matchId: string, playerId: string): void {
   socket.leave(matchId);
   const newHostId = removePlayer(matchId, playerId);
+  matchLog(matchId).info({ event: 'player_left', playerId });
   io.to(matchId).emit('player_left', { playerId });
   if (newHostId) {
+    matchLog(matchId).info({ event: 'host_changed', hostId: newHostId });
     io.to(matchId).emit('host_changed', { hostId: newHostId });
   }
 }
@@ -402,6 +521,13 @@ function startQuickMatch(io: Server, party: QueueEntry[]): void {
     mode,
   });
   match.settings.isPrivate = false;
+
+  matchLog(match.id).info({
+    event: 'match_created',
+    source: 'quick_match',
+    mode,
+    maxPlayers: party.length,
+  });
 
   for (const entry of rest) {
     joinRoom(match.id, entry.playerId, entry.displayName);
@@ -456,6 +582,13 @@ function startQuickMatch(io: Server, party: QueueEntry[]): void {
     });
   }
 
+  matchLog(match.id).info({
+    event: 'queue_matched',
+    mode,
+    players: seated.map((e) => e.playerId),
+    waitedMs: Math.max(...seated.map((e) => Date.now() - e.queuedAt)),
+  });
+
   const started = startGame(match.id, match.hostId);
   if (!started.ok) {
     io.to(match.id).emit('error', {
@@ -499,6 +632,7 @@ function resolveRematch(io: Server, matchId: string): void {
   const { accepted } = rematchTally(match);
 
   if (accepted.length < MIN_PLAYERS) {
+    matchLog(matchId).info({ event: 'rematch_cancelled', accepted: accepted.length });
     match.rematch = undefined;
     io.to(matchId).emit('rematch_cancelled', {});
     return;
@@ -517,6 +651,12 @@ function resolveRematch(io: Server, matchId: string): void {
   }
 
   resetForRematch(match, accepted);
+
+  matchLog(matchId).info({
+    event: 'rematch_started',
+    players: accepted.length,
+    boardSize: match.boardSize,
+  });
 
   io.to(matchId).emit('rematch_starting', { matchId });
   io.to(matchId).emit('placement_started', {
@@ -539,7 +679,10 @@ function scheduleRematchDeadline(io: Server, matchId: string, seconds: number): 
   match.rematch.deadline = Date.now() + seconds * 1000;
   setRematchTimer(
     matchId,
-    setTimeout(() => resolveRematch(io, matchId), seconds * 1000),
+    setTimeout(
+      guarded('rematch', matchId, () => resolveRematch(io, matchId)),
+      seconds * 1000,
+    ),
   );
 }
 
@@ -565,7 +708,11 @@ function clearStaleMatch(io: Server, session: Session, socket: Socket): void {
 export function registerHandlers(io: Server, socket: Socket): void {
   const session = socket.data.session as Session;
 
-  socket.on('create_room', (data: unknown, callback) => {
+  /** Every client event goes through the error boundary. */
+  const on = (event: string, handler: SocketHandler): void =>
+    safeOn(socket, event, handler);
+
+  on('create_room', (data: unknown, callback) => {
     clearStaleMatch(io, session, socket);
     if (!requireNoMatch(session, socket)) return;
 
@@ -575,6 +722,14 @@ export function registerHandlers(io: Server, socket: Socket): void {
     });
     session.matchId = match.id;
     socket.join(match.id);
+
+    matchLog(match.id).info({
+      event: 'match_created',
+      hostId: session.id,
+      mode: match.settings.mode,
+      maxPlayers: match.settings.maxPlayers,
+      inviteCode: match.settings.inviteCode,
+    });
 
     const response = {
       inviteCode: match.settings.inviteCode!,
@@ -587,7 +742,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
     socket.emit('room_created', response);
   });
 
-  socket.on('join_room', (data: unknown, callback) => {
+  on('join_room', (data: unknown, callback) => {
     if (!isJoinRoomPayload(data)) {
       emitError(socket, ErrorCode.INVALID_PAYLOAD, 'Malformed event payload');
       return;
@@ -622,6 +777,13 @@ export function registerHandlers(io: Server, socket: Socket): void {
       hostId: match.hostId,
     });
 
+    matchLog(match.id).info({
+      event: 'player_joined',
+      playerId: session.id,
+      teamId: match.players.get(session.id)?.teamId,
+      players: match.players.size,
+    });
+
     socket.to(match.id).emit('player_joined', {
       playerId: session.id,
       displayName: session.displayName,
@@ -640,7 +802,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
     });
   }
 
-  socket.on('set_team', (data: unknown) => {
+  on('set_team', (data: unknown) => {
     if (!isSetTeamPayload(data)) {
       emitError(socket, ErrorCode.INVALID_PAYLOAD, 'Malformed event payload');
       return;
@@ -657,7 +819,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
     broadcastRoster(match.id);
   });
 
-  socket.on('auto_balance_teams', () => {
+  on('auto_balance_teams', () => {
     const match = requireMatch(session, socket);
     if (!match) return;
 
@@ -678,7 +840,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
     broadcastRoster(match.id);
   });
 
-  socket.on('find_match', (data: unknown) => {
+  on('find_match', (data: unknown) => {
     clearStaleMatch(io, session, socket);
     if (!requireNoMatch(session, socket)) return;
 
@@ -702,6 +864,13 @@ export function registerHandlers(io: Server, socket: Socket): void {
     });
 
     if (!party) {
+      log().info({
+        event: 'queue_joined',
+        playerId: session.id,
+        mode,
+        target,
+        waiting: queueDepth(mode, target),
+      });
       socket.emit('match_search_started', {
         mode,
         target,
@@ -713,13 +882,14 @@ export function registerHandlers(io: Server, socket: Socket): void {
     startQuickMatch(io, party);
   });
 
-  socket.on('cancel_match_search', () => {
+  on('cancel_match_search', () => {
     if (dequeue(session.id)) {
+      log().info({ event: 'queue_cancelled', playerId: session.id });
       socket.emit('match_search_cancelled', {});
     }
   });
 
-  socket.on('start_game', () => {
+  on('start_game', () => {
     if (!requireMatch(session, socket)) return;
 
     const result = startGame(session.matchId!, session.id);
@@ -739,7 +909,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
     startPlacementTimer(io, match.id);
   });
 
-  socket.on('place_ships', (data: unknown) => {
+  on('place_ships', (data: unknown) => {
     if (!isPlaceShipsPayload(data)) {
       emitError(socket, ErrorCode.INVALID_PAYLOAD, 'Malformed event payload');
       return;
@@ -778,7 +948,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
     }
   });
 
-  socket.on('fire_shot', (data: unknown) => {
+  on('fire_shot', (data: unknown) => {
     if (!isShotPayload(data)) {
       emitError(socket, ErrorCode.INVALID_PAYLOAD, 'Malformed event payload');
       return;
@@ -806,7 +976,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
     handleShotLogic(io, match.id, session.id, data.x, data.y, socket);
   });
 
-  socket.on('rejoin_match', (data: unknown) => {
+  on('rejoin_match', (data: unknown) => {
     if (!isRejoinPayload(data)) {
       emitError(socket, ErrorCode.INVALID_PAYLOAD, 'Malformed event payload');
       return;
@@ -837,10 +1007,17 @@ export function registerHandlers(io: Server, socket: Socket): void {
     const view = getPlayerView(match.id, session.id);
     if (view) socket.emit('state_sync', view);
 
+    matchLog(match.id).info({
+      event: 'player_reconnected',
+      playerId: session.id,
+      phase: match.phase,
+      asSpectator: !player.alive,
+    });
+
     io.to(match.id).emit('player_reconnected', { playerId: session.id });
   });
 
-  socket.on('vote_rematch', (data: unknown) => {
+  on('vote_rematch', (data: unknown) => {
     if (!isObject(data) || typeof data.accept !== 'boolean') {
       emitError(socket, ErrorCode.INVALID_PAYLOAD, 'Malformed event payload');
       return;
@@ -886,7 +1063,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
     }
   });
 
-  socket.on('leave_match', () => {
+  on('leave_match', () => {
     if (!session.matchId) return;
 
     const matchId = session.matchId;
@@ -908,14 +1085,14 @@ export function registerHandlers(io: Server, socket: Socket): void {
     }
   });
 
-  socket.on('time_sync', (data: { t: number }) => {
+  on('time_sync', (data: { t: number }) => {
     socket.emit('time_sync_response', {
       clientTime: data.t,
       serverTime: Date.now(),
     });
   });
 
-  socket.on('disconnect', () => {
+  on('disconnect', () => {
     // Never leave a departed player in the queue — they'd be seated into a
     // match they can't play and stall it until their reconnect window expires.
     dequeue(session.id);
@@ -933,18 +1110,31 @@ export function registerHandlers(io: Server, socket: Socket): void {
     session.socketId = null;
     socket.leave(match.id);
 
+    matchLog(match.id).info({
+      event: 'player_disconnected',
+      playerId: session.id,
+      phase: match.phase,
+      reconnectTimeout: match.settings.reconnectTimeout,
+    });
+
     io.to(match.id).emit('player_disconnected', {
       playerId: session.id,
       reconnectTimeout: match.settings.reconnectTimeout,
     });
 
     const reconnectMs = match.settings.reconnectTimeout * 1000;
-    setTimeout(() => {
+    setTimeout(guarded('reconnect_window', match.id, () => {
       const current = getMatch(match.id);
       if (!current) return;
 
       const p = current.players.get(session.id);
       if (!p || p.connected) return;
+
+      matchLog(current.id).info({
+        event: 'reconnect_expired',
+        playerId: session.id,
+        phase: current.phase,
+      });
 
       // In the waiting room there is no fleet to eliminate — the player just
       // never came back, so drop them from the roster instead of announcing a
@@ -985,6 +1175,6 @@ export function registerHandlers(io: Server, socket: Socket): void {
       ) {
         advanceTurn(io, match.id);
       }
-    }, reconnectMs);
+    }), reconnectMs);
   });
 }

@@ -1,5 +1,6 @@
 import { type Server, type Socket } from 'socket.io';
 import { v4 as uuidv4 } from 'uuid';
+import { log } from './logger.js';
 
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 
@@ -34,6 +35,7 @@ export function registerSessionMiddleware(io: Server): void {
       session.lastActiveAt = Date.now();
       socket.data.session = session;
       socket.data.token = token;
+      log().debug({ event: 'session_resumed', playerId: session.id });
     } else {
       const newToken = uuidv4();
       const session: Session = {
@@ -47,6 +49,7 @@ export function registerSessionMiddleware(io: Server): void {
       sessionsByPlayerId.set(session.id, { token: newToken, session });
       socket.data.session = session;
       socket.data.token = newToken;
+      log().info({ event: 'session_created', playerId: session.id });
     }
 
     next();
@@ -74,10 +77,15 @@ export function clearSession(token: string): void {
 
 export function cleanupStaleSessions(): void {
   const now = Date.now();
+  let removed = 0;
   for (const [token, session] of sessions) {
     if (session.socketId || session.matchId) continue;
     if (now - session.lastActiveAt > SESSION_TTL_MS) {
       clearSession(token);
+      removed++;
     }
+  }
+  if (removed > 0) {
+    log().debug({ event: 'sessions_swept', removed, remaining: sessions.size });
   }
 }

@@ -8,6 +8,12 @@ services:
       - NODE_ENV=production
       - PORT=3001
       - CLIENT_ORIGIN=http://localhost
+      - LOG_DIR=/app/logs
+      - LOG_LEVEL=info
+    volumes:
+      # Named volume so match logs survive a crashed or recreated container —
+      # the whole point of writing them to a file.
+      - server-logs:/app/logs
     expose:
       - "3001"
     # ports:
@@ -31,3 +37,6 @@ services:
       server:
         condition: service_healthy
     restart: unless-stopped
+
+volumes:
+  server-logs:

@@ -32,7 +32,13 @@ COPY --from=build /app/pruned ./
 
 ENV NODE_ENV=production
 ENV PORT=3001
+ENV LOG_DIR=/app/logs
 EXPOSE 3001
+
+# /app is root-owned from the COPY above, and the process runs unprivileged —
+# without an owned log directory the file stream can't be created.
+RUN mkdir -p /app/logs && chown node:node /app/logs
+VOLUME ["/app/logs"]
 
 USER node
 

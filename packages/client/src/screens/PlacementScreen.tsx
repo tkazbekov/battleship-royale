@@ -4,6 +4,8 @@ import type { Cell as CellType, ShipPlacement, Ship } from '@battleship/shared';
 import { useGameStore } from '../store';
 import { emitPlaceShips, emitPlacementPreview, cancelPlacementPreview } from '../socket';
 import { useKeyboardShortcut } from '../hooks/useKeyboardShortcut';
+import { useCoarsePointer } from '../hooks/useCoarsePointer';
+import { resolveTap } from '../tap';
 import { Board } from '../components/Board';
 import { ShipTray } from '../components/ShipTray';
 import { Timer } from '../components/Timer';
@@ -82,6 +84,7 @@ export function PlacementScreen() {
   const allyPlacements = useGameStore((s) => s.allyPlacements);
 
   const [hoverCell, setHoverCell] = useState<CellType | null>(null);
+  const coarse = useCoarsePointer();
 
   const allyCells = useMemo(() => {
     const keys = new Set<string>();
@@ -135,28 +138,46 @@ export function PlacementScreen() {
 
       const clickedPlacement = findPlacementAtCell(placedShips, x, y);
       if (clickedPlacement && !selectedShipType) {
+        // Removal stays one tap: it's recoverable, and the tray does it too.
         removePlacedShip(clickedPlacement.type);
         return;
       }
 
-      if (!selectedDef || !ghost?.valid) return;
+      if (!selectedDef) return;
+
+      // Touch has no hover, so the first tap stands in for it — it aims and
+      // shows the ghost, and only a second tap on the same cell commits.
+      if (resolveTap(coarse, hoverCell, { x, y }) === 'aim') {
+        setHoverCell({ x, y });
+        return;
+      }
+
+      if (!ghost?.valid) return;
 
       addPlacedShip({
         type: selectedDef.type,
         origin: { x, y },
         direction: orientation,
       });
+      setHoverCell(null);
     },
-    [placementReady, placedShips, selectedShipType, selectedDef, ghost, orientation, addPlacedShip, removePlacedShip],
+    [placementReady, placedShips, selectedShipType, selectedDef, ghost, orientation, addPlacedShip, removePlacedShip, coarse, hoverCell],
   );
 
-  const handleCellHover = useCallback((x: number, y: number) => {
-    setHoverCell({ x, y });
-  }, []);
+  const handleCellHover = useCallback(
+    (x: number, y: number) => {
+      // Ignore synthetic hover from a tap; on touch the aim is driven by
+      // handleCellClick, and letting hover through would place on first tap.
+      if (coarse) return;
+      setHoverCell({ x, y });
+    },
+    [coarse],
+  );
 
   const handleMouseLeave = useCallback(() => {
+    if (coarse) return;
     setHoverCell(null);
-  }, []);
+  }, [coarse]);
 
   const handleRightClick = useCallback(
     (x: number, y: number) => {
@@ -228,7 +249,9 @@ export function PlacementScreen() {
             </p>
           )}
           <p className="placement__hint">
-            Click a ship, then click the board to place. Right-click to remove. Space to rotate.
+            {coarse
+              ? 'Pick a ship, tap the board to aim, tap again to place. Tap a placed ship to remove it.'
+              : 'Click a ship, then click the board to place. Right-click to remove. Space to rotate.'}
             {mode === 'teams' && ' Your ally shows dashed as they place.'}
           </p>
         </div>

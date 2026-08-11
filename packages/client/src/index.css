@@ -217,3 +217,27 @@ input::placeholder {
 .animate-in {
   animation: fadeIn 300ms ease forwards;
 }
+
+/* --- Coarse pointers (touch) ----------------------------------------------
+   Keyed on the pointer, not the viewport: a small window on a desktop still
+   has a mouse and doesn't want any of this. */
+@media (pointer: coarse) {
+  /* Safari zooms the whole page when a focused input is under 16px. At a 14px
+     root, 0.95rem is ~13px — so the lobby zooms the moment you tap the name
+     field, before you've even reached a board. */
+  input {
+    font-size: 16px;
+  }
+
+  /* Comfortable targets. 44px is the Apple/Android guidance and roughly a
+     fingertip. */
+  button,
+  .btn-primary,
+  .btn-secondary {
+    min-height: 44px;
+  }
+
+  .btn-small {
+    min-height: 36px;
+  }
+}

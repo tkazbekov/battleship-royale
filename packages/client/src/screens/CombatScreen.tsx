@@ -1,8 +1,10 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useGameStore } from '../store';
 import { emitFireShot } from '../socket';
 import { useKeyboardShortcut } from '../hooks/useKeyboardShortcut';
-import { Board } from '../components/Board';
+import { useCoarsePointer } from '../hooks/useCoarsePointer';
+import { resolveTap } from '../tap';
+import { Board, COL_LETTERS } from '../components/Board';
 import { PlayerList } from '../components/PlayerList';
 import { Timer } from '../components/Timer';
 import './CombatScreen.css';
@@ -30,6 +32,20 @@ export function CombatScreen() {
 
   const survivors = useMemo(() => players.filter((p) => p.alive).length, [players]);
 
+  const coarse = useCoarsePointer();
+  // Tagged with the turn it was taken on, so an aim can't outlive that turn
+  // and have a later tap fire at a cell chosen several turns ago. Derived
+  // rather than cleared in an effect — there's no state to get out of sync.
+  const [aim, setAim] = useState<{ x: number; y: number; turn: number } | null>(null);
+
+  const aimCell = useMemo(
+    () =>
+      aim && aim.turn === turnNumber && isMyTurn && !isSpectator && viewMode === 'combat'
+        ? { x: aim.x, y: aim.y }
+        : null,
+    [aim, turnNumber, isMyTurn, isSpectator, viewMode],
+  );
+
   const activePlayerName = useMemo(() => {
     const p = players.find((p) => p.id === activePlayerId);
     return p?.displayName ?? '...';
@@ -45,9 +61,16 @@ export function CombatScreen() {
         (s) => teamIds.has(s.playerId) && s.x === x && s.y === y,
       );
       if (alreadyFired) return;
+
+      if (resolveTap(coarse, aimCell, { x, y }) === 'aim') {
+        setAim({ x, y, turn: turnNumber });
+        return;
+      }
+
+      setAim(null);
       emitFireShot(x, y);
     },
-    [isMyTurn, viewMode, shots, myPlayerId, allyIds, isSpectator],
+    [isMyTurn, viewMode, shots, myPlayerId, allyIds, isSpectator, coarse, aimCell, turnNumber],
   );
 
   useKeyboardShortcut('Space', toggleViewMode);
@@ -77,7 +100,8 @@ export function CombatScreen() {
             className={`btn-secondary btn-small ${viewMode === 'fleet' ? 'combat__view-btn--active' : ''}`}
             onClick={toggleViewMode}
           >
-            {viewMode === 'combat' ? 'Fleet View' : 'Combat View'} (Space)
+            {viewMode === 'combat' ? 'Fleet View' : 'Combat View'}
+            {!coarse && ' (Space)'}
           </button>
           <Timer endsAt={turnEndsAt} label="Turn" />
           {matchEndsAt && <Timer endsAt={matchEndsAt} label="Match" warn={30} />}
@@ -96,8 +120,15 @@ export function CombatScreen() {
                 allyIds={allyIds}
                 isMyTurn={isMyTurn && !isSpectator}
                 lastShot={lastShot}
+                aimCell={aimCell}
                 onCellClick={handleFireShot}
               />
+              {aimCell && (
+                <div className="combat__aim animate-in">
+                  Target {COL_LETTERS[aimCell.y - 1]}
+                  {aimCell.x} — tap again to fire
+                </div>
+              )}
               {lastShotResult && (
                 <div className="combat__last-result animate-in">
                   {lastShotResult.results.some((r) => r.hit)

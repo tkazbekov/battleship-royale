@@ -35,6 +35,8 @@ interface BoardProps {
   ghost?: GhostShip | null;
   isMyTurn?: boolean;
   lastShot?: { x: number; y: number } | null;
+  /** Touch: the cell lined up but not yet fired at. */
+  aimCell?: { x: number; y: number } | null;
   onCellClick?: (x: number, y: number) => void;
   onCellHover?: (x: number, y: number) => void;
   onCellRightClick?: (x: number, y: number) => void;
@@ -45,7 +47,7 @@ function buildKey(x: number, y: number): string {
   return `${x},${y}`;
 }
 
-const COL_LETTERS = 'ABCDEFGHIJKLMNO';
+export const COL_LETTERS = 'ABCDEFGHIJKLMNO';
 
 export function Board({
   size,
@@ -60,6 +62,7 @@ export function Board({
   ghost,
   isMyTurn,
   lastShot,
+  aimCell,
   onCellClick,
   onCellHover,
   onCellRightClick,
@@ -200,8 +203,10 @@ export function Board({
 
   // A 15x15 board at the full 42px cell overflows the viewport, so cap the
   // cell size to whatever fits. size + 1 accounts for the header row/column.
+  // The vh share is generous because a phone in landscape is height-bound;
+  // .board-wrapper scrolls if even this doesn't fit.
   const wrapperStyle = {
-    '--cell-size': `min(var(--cell-size-max), calc(min(92vw, 62vh) / ${size + 1}))`,
+    '--cell-size': `min(var(--cell-size-max), calc(min(94vw, 70vh) / ${size + 1}))`,
   } as React.CSSProperties;
 
   return (
@@ -242,6 +247,12 @@ export function Board({
                 !alreadyFired.has(key)
               ) {
                 status = 'target';
+              }
+
+              // Wins over 'target' so the lined-up cell stands out from the
+              // rest of the board.
+              if (aimCell && aimCell.x === x && aimCell.y === y) {
+                status = 'aim';
               }
 
               return (

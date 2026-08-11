@@ -1,5 +1,6 @@
 import { SHIP_DEFINITIONS } from '@battleship/shared';
 import type { ShipPlacement } from '@battleship/shared';
+import { useCoarsePointer } from '../hooks/useCoarsePointer';
 import './ShipTray.css';
 
 interface ShipTrayProps {
@@ -17,6 +18,7 @@ export function ShipTray({
   orientation,
   onToggleOrientation,
 }: ShipTrayProps) {
+  const coarse = useCoarsePointer();
   const placedTypes = new Set(placedShips.map((p) => p.type));
 
   return (
@@ -24,7 +26,8 @@ export function ShipTray({
       <div className="ship-tray__header">
         <h3>Your Fleet</h3>
         <button className="btn-secondary btn-small" onClick={onToggleOrientation}>
-          {orientation === 'horizontal' ? 'Horizontal' : 'Vertical'} (Space)
+          {orientation === 'horizontal' ? 'Horizontal' : 'Vertical'}
+          {!coarse && ' (Space)'}
         </button>
       </div>
       <div className="ship-tray__list">

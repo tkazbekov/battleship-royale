@@ -19,7 +19,9 @@ export type CellStatus =
   | 'ghost-valid'
   | 'ghost-invalid'
   | 'ghost-warn'
-  | 'target';
+  | 'target'
+  /** Touch: lined up, awaiting a confirming second tap. */
+  | 'aim';
 
 interface CellProps {
   x: number;

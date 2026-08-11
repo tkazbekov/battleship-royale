@@ -9,6 +9,11 @@
   cursor: pointer;
   transition: background var(--transition-fast);
   position: relative;
+  /* A long press on a cell must not select text or raise the iOS callout. */
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .cell:hover {
@@ -143,4 +148,14 @@
   background: var(--ship-ghost);
   border-color: var(--gold);
   border-style: dashed;
+}
+
+/* Touch aim: the cell you've lined up but not yet committed to. Deliberately
+   loud — it's the difference between "about to fire" and "fired". */
+.cell--aim {
+  background: var(--accent);
+  border-color: var(--accent-bright);
+  box-shadow: 0 0 0 2px var(--accent-bright), inset 0 0 8px rgba(255, 255, 255, 0.35);
+  animation: pulse 1s infinite;
+  z-index: 1;
 }

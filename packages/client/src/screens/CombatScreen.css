@@ -97,3 +97,15 @@
   font-size: 0.85rem;
   text-align: center;
 }
+
+.combat__aim {
+  font-family: var(--font-mono);
+  font-size: 0.9rem;
+  font-weight: 600;
+  padding: 8px 14px;
+  border-radius: var(--radius);
+  background: var(--surface-elevated);
+  border: 1px solid var(--accent);
+  color: var(--accent-bright);
+  text-align: center;
+}

@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "pnpm --filter @battleship/shared build && (pnpm --filter @battleship/server dev & pnpm --filter @battleship/client dev)",
     "build": "pnpm -r build",
-    "test": "pnpm --filter @battleship/shared build && pnpm --filter @battleship/server test",
+    "test": "pnpm --filter @battleship/shared build && pnpm --filter @battleship/server test && pnpm --filter @battleship/client test",
     "lint": "pnpm --filter @battleship/shared build && pnpm -r lint",
     "smoke": "node scripts/smoke/ffa.mjs && node scripts/smoke/teams.mjs && node scripts/smoke/flows.mjs",
     "smoke:ci": "pnpm build && node scripts/smoke/run.mjs"

@@ -33,3 +33,16 @@
 .board__header:nth-child(n + 2):nth-child(-n + 11) {
   height: 28px;
 }
+
+/* Touch: no double-tap zoom, no 300ms click delay, and a long press on a cell
+   shouldn't select text or raise the iOS callout. */
+.board {
+  touch-action: manipulation;
+}
+
+.board-wrapper {
+  touch-action: manipulation;
+  /* Safety valve — an extreme viewport scrolls rather than clipping. */
+  max-width: 100%;
+  overflow-x: auto;
+}

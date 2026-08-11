@@ -63,3 +63,17 @@
   animation: fadeIn 200ms ease;
   cursor: pointer;
 }
+
+/* Notched and rounded displays: keep chrome out from under the cutout and the
+   home indicator. Needs viewport-fit=cover to be anything but zero. */
+.app-header {
+  padding-left: max(24px, env(safe-area-inset-left));
+  padding-right: max(24px, env(safe-area-inset-right));
+  padding-top: max(12px, env(safe-area-inset-top));
+}
+
+.app-main {
+  padding-bottom: max(16px, env(safe-area-inset-bottom));
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+}

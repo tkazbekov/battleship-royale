@@ -3,6 +3,8 @@ import { Server } from 'socket.io';
 import { registerSessionMiddleware, handleConnection, cleanupStaleSessions } from './connection.js';
 import { registerHandlers, sweepMatchQueue } from './handlers.js';
 import { cleanupAbandonedMatches } from './match-manager.js';
+import { cleanupStaleTournaments } from './tournament.js';
+import { getSessionByPlayerId } from './connection.js';
 import { initFileLogging, flushSync, log } from './logger.js';
 
 const PORT = Number(process.env.PORT) || 3001;
@@ -38,6 +40,16 @@ const intervals = [
   setInterval(cleanupAbandonedMatches, 60_000),
   setInterval(cleanupStaleSessions, 60_000),
   setInterval(() => sweepMatchQueue(io), 5_000),
+  setInterval(() => {
+    // Tournaments outlive their matches by design, so nothing else collects
+    // them — the leak bots created for matches, one level up.
+    const removed = cleanupStaleTournaments(
+      (playerId) => Boolean(getSessionByPlayerId(playerId)?.socketId),
+    );
+    if (removed.length > 0) {
+      log().info({ event: 'tournaments_swept', count: removed.length });
+    }
+  }, 60_000),
 ];
 
 httpServer.listen(PORT, () => {

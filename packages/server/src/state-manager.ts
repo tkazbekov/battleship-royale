@@ -95,3 +95,45 @@ export function getPlayerView(matchId: string, playerId: string): PlayerView | n
     isSpectator: !player.alive,
   };
 }
+
+/**
+ * The public slice of a match, for someone watching who isn't in it.
+ *
+ * Deliberately built from the same pieces as a player's view minus everything
+ * private: shots and sunk ships are already public record, and no live ship
+ * position is ever included for anyone. Every match re-places fleets from
+ * scratch, so watching a future opponent's group tells you nothing about where
+ * their ships will be next round.
+ */
+export function getSpectatorView(matchId: string): PlayerView | null {
+  const match = matches.get(matchId);
+  if (!match) return null;
+
+  const sunkShips: RevealedShip[] = [];
+  for (const [ownerId, p] of match.players) {
+    for (const ship of p.ships) {
+      if (ship.sunk) sunkShips.push({ ownerId, ship });
+    }
+  }
+
+  return {
+    matchId: match.id,
+    phase: match.phase,
+    boardSize: match.boardSize,
+    myShips: [],
+    players: [...match.players.values()].map(toPublicPlayerInfo),
+    shots: match.shots,
+    sunkShips,
+    activePlayerId: match.turnOrder[match.activeTurnIndex] ?? '',
+    isMyTurn: false,
+    turnNumber: match.turnNumber,
+    hostId: match.hostId,
+    maxPlayers: match.settings.maxPlayers,
+    mode: match.settings.mode,
+    teamCount: match.settings.teamCount,
+    matchEndsAt: match.matchEndsAt ?? null,
+    allyShips: [],
+    allyIds: [],
+    isSpectator: true,
+  };
+}

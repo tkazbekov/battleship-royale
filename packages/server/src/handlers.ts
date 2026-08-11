@@ -1,4 +1,5 @@
 import { type Server, type Socket } from 'socket.io';
+import { v4 as uuidv4 } from 'uuid';
 import type {
   ShipPlacement,
   GameOverResult,
@@ -8,6 +9,7 @@ import type {
   Shot,
   TeamId,
   BotSkill,
+  Entrant,
 } from '@battleship/shared';
 import {
   SHIP_DEFINITIONS,
@@ -16,6 +18,8 @@ import {
   MAX_PLAYERS,
   BOT_TURN_DELAY_MS,
   BOT_TURN_JITTER_MS,
+  MIN_ENTRANTS,
+  MAX_ENTRANTS,
   QUEUE_TIMEOUT,
   PLACEMENT_PREVIEW_INTERVAL,
   normalizeTeamCount,
@@ -51,7 +55,7 @@ import {
   expireStaleEntries,
   normalizeTarget,
 } from './matchmaking.js';
-import { getMatch, getPlayerView, toPublicPlayerInfo } from './state-manager.js';
+import { getMatch, getPlayerView, getSpectatorView, toPublicPlayerInfo } from './state-manager.js';
 import {
   validatePlacement,
   shipsFromPlacements,
@@ -62,6 +66,22 @@ import {
   alliesOf,
 } from './engine/game-engine.js';
 import { chooseShot } from './engine/bot.js';
+import {
+  type Tournament,
+  createTournament,
+  getTournament,
+  findTournamentByCode,
+  deleteTournament,
+  makeEntrant,
+  nextBotName,
+  entrantForPlayer,
+  activeEntrants,
+  startNextRound,
+  resolveByes,
+  recordResult,
+  computeStandings,
+  toTournamentView,
+} from './tournament.js';
 import {
   setTurnTimer,
   clearTurnTimer,
@@ -325,10 +345,181 @@ function finishMatch(io: Server, matchId: string, result: GameOverResult): void 
     winnerTeamId: result.winnerTeamId,
     reason: result.reason,
     rankings: result.rankings,
-    rematchTimeout: REMATCH_VOTE_TIMEOUT,
+    rematchTimeout: match.tournamentId ? undefined : REMATCH_VOTE_TIMEOUT,
   });
 
+  // A tournament match feeds the bracket instead. What happens next is the
+  // bracket's decision, not a vote's.
+  if (match.tournamentId) {
+    reportGroupResult(io, match, result);
+    return;
+  }
+
   openRematchVote(io, matchId);
+}
+
+// --- Tournaments ------------------------------------------------------------
+
+/** Pushes the bracket to everyone in it, tailored per viewer. */
+function broadcastTournament(io: Server, t: Tournament): void {
+  for (const entrant of t.entrants.values()) {
+    for (const playerId of entrant.playerIds) {
+      const session = getSessionByPlayerId(playerId);
+      if (session?.socketId) {
+        io.to(session.socketId).emit('tournament_state', toTournamentView(t, playerId));
+      }
+    }
+  }
+}
+
+/**
+ * Opens a round: one match per group, byes advanced unplayed.
+ *
+ * An entrant is one player under the FFA format, so a group maps to a match of
+ * that group's players. A team format would map an entrant to a roster here —
+ * this function is the only place that would need to know the difference.
+ */
+function startTournamentRound(io: Server, t: Tournament): void {
+  const round = startNextRound(t);
+
+  if (!round) {
+    finishTournament(io, t);
+    return;
+  }
+
+  resolveByes(t);
+
+  for (const group of round.groups) {
+    if (group.complete) continue;
+
+    const players = group.entrantIds
+      .map((id) => t.entrants.get(id))
+      .filter((e): e is Entrant => e !== undefined);
+
+    const [first, ...rest] = players;
+    const match = createRoom(first.playerIds[0], first.displayName, {
+      maxPlayers: players.length,
+      mode: 'ffa',
+      matchTimeLimit: t.settings.matchTimeLimit,
+    });
+    match.settings.isPrivate = false;
+    match.tournamentId = t.id;
+    match.roundIndex = round.index;
+    group.matchId = match.id;
+
+    for (const entrant of rest) {
+      joinRoom(match.id, entrant.playerIds[0], entrant.displayName);
+    }
+
+    // Bot entrants play themselves; human ones get their socket into the room.
+    for (const entrant of players) {
+      const player = match.players.get(entrant.playerIds[0]);
+      if (!player) continue;
+
+      if (entrant.isBot) {
+        player.isBot = true;
+        player.botSkill = 'veteran';
+        continue;
+      }
+
+      const session = getSessionByPlayerId(entrant.playerIds[0]);
+      if (session) session.matchId = match.id;
+      if (session?.socketId) {
+        io.sockets.sockets.get(session.socketId)?.join(match.id);
+      }
+    }
+
+    const started = startGame(match.id, match.hostId);
+    if (!started.ok) {
+      matchLog(match.id).error({
+        event: 'tournament_round_failed',
+        tournamentId: t.id,
+        reason: started.error.code,
+      });
+      continue;
+    }
+
+    io.to(match.id).emit('placement_started', {
+      boardSize: match.boardSize,
+      timeLimit: match.settings.placementTimeLimit,
+      shipDefs: SHIP_DEFINITIONS,
+    });
+    placeBots(io, match.id);
+    startPlacementTimer(io, match.id);
+
+    if ([...match.players.values()].every((p) => p.placementReady)) {
+      clearPlacementTimer(match.id);
+      transitionToCombat(io, match.id);
+    }
+  }
+
+  log().info({
+    event: 'tournament_round_started',
+    tournamentId: t.id,
+    round: round.index,
+    groups: round.groups.length,
+    entrants: activeEntrants(t).length,
+  });
+
+  broadcastTournament(io, t);
+
+  // Every group was a bye — nothing to play, so resolve immediately.
+  if (round.groups.every((g) => g.complete)) {
+    startTournamentRound(io, t);
+  }
+}
+
+/** Folds a finished match into the bracket and advances if the round is done. */
+function reportGroupResult(io: Server, match: MatchState, result: GameOverResult): void {
+  const t = getTournament(match.tournamentId!);
+  if (!t) return;
+
+  const winnerEntrant = entrantForPlayer(t, result.winnerId);
+  if (!winnerEntrant) return;
+
+  const stats = result.rankings
+    .map((r) => {
+      const entrant = entrantForPlayer(t, r.playerId);
+      return entrant ? { entrantId: entrant.id, hits: r.hits, misses: r.misses } : null;
+    })
+    .filter((s): s is { entrantId: string; hits: number; misses: number } => s !== null);
+
+  const roundComplete = recordResult(t, match.id, { winnerId: winnerEntrant.id, stats });
+
+  // Players are between rounds now; the bracket decides where they go next.
+  for (const [playerId] of match.players) {
+    const session = getSessionByPlayerId(playerId);
+    if (session?.matchId === match.id) session.matchId = null;
+  }
+
+  broadcastTournament(io, t);
+  if (roundComplete) startTournamentRound(io, t);
+}
+
+function finishTournament(io: Server, t: Tournament): void {
+  const standings = computeStandings(t);
+
+  log().info({
+    event: 'tournament_finished',
+    tournamentId: t.id,
+    champion: t.championId,
+    entrants: t.entrants.size,
+    rounds: t.rounds.length,
+  });
+
+  for (const entrant of t.entrants.values()) {
+    for (const playerId of entrant.playerIds) {
+      const session = getSessionByPlayerId(playerId);
+      if (session?.socketId) {
+        io.to(session.socketId).emit('tournament_finished', {
+          championId: t.championId,
+          standings,
+        });
+      }
+    }
+  }
+
+  broadcastTournament(io, t);
 }
 
 /** Opens the post-match rematch prompt for everyone still in the room. */
@@ -1214,6 +1405,167 @@ export function registerHandlers(io: Server, socket: Socket): void {
     }
   });
 
+  // --- Tournaments ---
+
+  function requireTournamentHost(): Tournament | null {
+    if (!session.tournamentId) {
+      emitError(socket, ErrorCode.TOURNAMENT_NOT_FOUND, 'You are not in a tournament');
+      return null;
+    }
+    const t = getTournament(session.tournamentId);
+    if (!t) {
+      emitError(socket, ErrorCode.TOURNAMENT_NOT_FOUND, 'Tournament does not exist');
+      return null;
+    }
+    if (t.hostId !== session.id) {
+      emitError(socket, ErrorCode.NOT_HOST, 'Only the host can do that');
+      return null;
+    }
+    if (t.phase !== 'lobby') {
+      emitError(socket, ErrorCode.TOURNAMENT_IN_PROGRESS, 'Tournament has already started');
+      return null;
+    }
+    return t;
+  }
+
+  on('create_tournament', (data: unknown) => {
+    if (session.tournamentId || session.matchId) {
+      emitError(socket, ErrorCode.ALREADY_IN_MATCH, 'Leave your current game first');
+      return;
+    }
+
+    const format = isObject(data) ? data.format : 'ffa';
+    if (format !== undefined && format !== 'ffa') {
+      // The seam exists; the format doesn't yet.
+      emitError(socket, ErrorCode.UNSUPPORTED_FORMAT, 'Only free-for-all tournaments are supported');
+      return;
+    }
+
+    const t = createTournament(session.id, session.displayName, {
+      groupSize: isObject(data) ? data.groupSize : undefined,
+      matchTimeLimit: isObject(data) ? data.matchTimeLimit : undefined,
+    });
+    session.tournamentId = t.id;
+
+    log().info({
+      event: 'tournament_created',
+      tournamentId: t.id,
+      hostId: session.id,
+      code: t.code,
+      groupSize: t.settings.groupSize,
+    });
+    socket.emit('tournament_state', toTournamentView(t, session.id));
+  });
+
+  on('join_tournament', (data: unknown) => {
+    if (!isObject(data) || typeof data.code !== 'string') {
+      emitError(socket, ErrorCode.INVALID_PAYLOAD, 'Malformed event payload');
+      return;
+    }
+    if (session.tournamentId || session.matchId) {
+      emitError(socket, ErrorCode.ALREADY_IN_MATCH, 'Leave your current game first');
+      return;
+    }
+
+    const t = findTournamentByCode(data.code);
+    if (!t) {
+      emitError(socket, ErrorCode.TOURNAMENT_NOT_FOUND, 'No tournament with that code');
+      return;
+    }
+    if (t.phase !== 'lobby') {
+      emitError(socket, ErrorCode.TOURNAMENT_IN_PROGRESS, 'Tournament has already started');
+      return;
+    }
+    if (t.entrants.size >= MAX_ENTRANTS) {
+      emitError(socket, ErrorCode.TOURNAMENT_FULL, 'Tournament is full');
+      return;
+    }
+
+    const entrant = makeEntrant(session.displayName, [session.id]);
+    t.entrants.set(entrant.id, entrant);
+    session.tournamentId = t.id;
+
+    log().info({ event: 'tournament_joined', tournamentId: t.id, playerId: session.id });
+    broadcastTournament(io, t);
+  });
+
+  on('add_tournament_bot', () => {
+    const t = requireTournamentHost();
+    if (!t) return;
+    if (t.entrants.size >= MAX_ENTRANTS) {
+      emitError(socket, ErrorCode.TOURNAMENT_FULL, 'Tournament is full');
+      return;
+    }
+
+    const entrant = makeEntrant(nextBotName(t), [uuidv4()], true);
+    t.entrants.set(entrant.id, entrant);
+    broadcastTournament(io, t);
+  });
+
+  on('remove_tournament_bot', (data: unknown) => {
+    const t = requireTournamentHost();
+    if (!t) return;
+    if (!isObject(data) || typeof data.entrantId !== 'string') {
+      emitError(socket, ErrorCode.INVALID_PAYLOAD, 'Malformed event payload');
+      return;
+    }
+
+    const entrant = t.entrants.get(data.entrantId);
+    if (!entrant?.isBot) {
+      emitError(socket, ErrorCode.NOT_IN_MATCH, 'No such bot');
+      return;
+    }
+    t.entrants.delete(entrant.id);
+    broadcastTournament(io, t);
+  });
+
+  on('start_tournament', () => {
+    const t = requireTournamentHost();
+    if (!t) return;
+    if (t.entrants.size < MIN_ENTRANTS) {
+      emitError(socket, ErrorCode.NOT_ENOUGH_PLAYERS, `Need at least ${MIN_ENTRANTS} entrants`);
+      return;
+    }
+
+    t.phase = 'running';
+    t.startedAt = Date.now();
+    startTournamentRound(io, t);
+  });
+
+  on('spectate_match', (data: unknown) => {
+    if (!isObject(data) || typeof data.matchId !== 'string') {
+      emitError(socket, ErrorCode.INVALID_PAYLOAD, 'Malformed event payload');
+      return;
+    }
+    // Only from inside the tournament the match belongs to.
+    const match = getMatch(data.matchId);
+    if (!match || match.tournamentId !== session.tournamentId) {
+      emitError(socket, ErrorCode.MATCH_NOT_FOUND, 'Not a match you can watch');
+      return;
+    }
+    if (match.players.has(session.id)) {
+      emitError(socket, ErrorCode.ALREADY_IN_MATCH, 'You are playing in that match');
+      return;
+    }
+
+    const view = getSpectatorView(data.matchId);
+    if (view) socket.emit('state_sync', view);
+  });
+
+  on('leave_tournament', () => {
+    if (!session.tournamentId) return;
+    const t = getTournament(session.tournamentId);
+    session.tournamentId = null;
+
+    if (!t) return;
+    if (t.phase === 'lobby') {
+      const entrant = entrantForPlayer(t, session.id);
+      if (entrant) t.entrants.delete(entrant.id);
+      if (t.entrants.size === 0) deleteTournament(t.id);
+      else broadcastTournament(io, t);
+    }
+  });
+
   on('add_bot', (data: unknown) => {
     const match = requireMatch(session, socket);
     if (!match) return;
@@ -1415,6 +1767,13 @@ export function registerHandlers(io: Server, socket: Socket): void {
     session.matchId = match.id;
     socket.join(match.id);
 
+    // A tournament dropout whose fleet a bot picked up takes the wheel back.
+    if (match.tournamentId && player.isBot) {
+      player.isBot = false;
+      player.botSkill = undefined;
+      matchLog(match.id).info({ event: 'bot_handed_back', playerId: session.id });
+    }
+
     const view = getPlayerView(match.id, session.id);
     if (view) socket.emit('state_sync', view);
 
@@ -1545,7 +1904,26 @@ export function registerHandlers(io: Server, socket: Socket): void {
         event: 'reconnect_expired',
         playerId: session.id,
         phase: current.phase,
+        tournamentId: current.tournamentId,
       });
+
+      // In a tournament, eliminating them would spoil the round for everyone
+      // else in the group. A bot takes the fleet over instead — same ships,
+      // same damage, still alive — and hands it back if they reconnect.
+      if (current.tournamentId && current.phase !== 'finished') {
+        p.isBot = true;
+        p.botSkill = 'veteran';
+        matchLog(current.id).info({ event: 'bot_took_over', playerId: session.id });
+
+        // If it's already their turn, nothing else will nudge the bot.
+        if (
+          current.phase === 'combat' &&
+          current.turnOrder[current.activeTurnIndex] === session.id
+        ) {
+          scheduleBotTurn(io, current.id, session.id);
+        }
+        return;
+      }
 
       // In the waiting room there is no fleet to eliminate — the player just
       // never came back, so drop them from the roster instead of announcing a

@@ -8,6 +8,9 @@ import {
   computeStandings,
   makeEntrant,
   activeEntrants,
+  storeTournament,
+  getTournament,
+  cleanupStaleTournaments,
 } from '../tournament.js';
 import { pointsForPlace, TOURNAMENT_POINTS, MAX_ENTRANTS } from '@battleship/shared';
 
@@ -270,6 +273,47 @@ describe('standings', () => {
     for (let i = 1; i < points.length; i++) {
       expect(points[i]).toBeLessThanOrEqual(points[i - 1]);
     }
+  });
+});
+
+describe('cleanup', () => {
+  const online = () => true;
+  const offline = () => false;
+
+  function stored(names: string[]): Tournament {
+    const t = tournament(names);
+    t.id = `t-${Math.random()}`;
+    storeTournament(t);
+    return t;
+  }
+
+  it('keeps a running tournament someone is still watching', () => {
+    const t = stored(['a', 'b']);
+    expect(cleanupStaleTournaments(online)).not.toContain(t.id);
+    expect(getTournament(t.id)).toBeTruthy();
+  });
+
+  it('drops one whose humans have all gone', () => {
+    // Nothing else collects a tournament — it outlives its matches by design.
+    const t = stored(['a', 'b']);
+    expect(cleanupStaleTournaments(offline)).toContain(t.id);
+    expect(getTournament(t.id)).toBeUndefined();
+  });
+
+  it('ignores bots when deciding whether anyone is left', () => {
+    const t = stored(['a']);
+    for (const e of t.entrants.values()) e.isBot = true;
+    // A bracket of bots has nobody to show a result to.
+    expect(cleanupStaleTournaments(online)).toContain(t.id);
+  });
+
+  it('holds a finished tournament for a while so results can be read', () => {
+    const t = stored(['a', 'b']);
+    t.phase = 'finished';
+    t.finishedAt = 1_000;
+
+    expect(cleanupStaleTournaments(online, 600_000, 1_000 + 60_000)).not.toContain(t.id);
+    expect(cleanupStaleTournaments(online, 600_000, 1_000 + 700_000)).toContain(t.id);
   });
 });
 

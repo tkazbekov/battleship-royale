@@ -9,6 +9,8 @@ export interface Session {
   displayName: string;
   socketId: string | null;
   matchId: string | null;
+  /** Between rounds a player is in a tournament but not a match. */
+  tournamentId: string | null;
   lastActiveAt: number;
 }
 
@@ -43,6 +45,7 @@ export function registerSessionMiddleware(io: Server): void {
         displayName,
         socketId: socket.id,
         matchId: null,
+        tournamentId: null,
         lastActiveAt: Date.now(),
       };
       sessions.set(newToken, session);

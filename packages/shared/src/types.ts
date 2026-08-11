@@ -116,6 +116,9 @@ export interface MatchState {
   matchEndsAt?: number;
   /** Present only while a rematch vote is open. */
   rematch?: RematchState;
+  /** Set when this match is one group of a tournament round. */
+  tournamentId?: string;
+  roundIndex?: number;
 }
 
 export interface RematchState {

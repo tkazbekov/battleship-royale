@@ -17,7 +17,7 @@ const repoRoot = join(here, '..', '..');
 
 const PORT = Number(process.env.PORT ?? 3101);
 const URL = `http://localhost:${PORT}`;
-const SUITES = ['ffa.mjs', 'teams.mjs', 'flows.mjs', 'bots.mjs'];
+const SUITES = ['ffa.mjs', 'teams.mjs', 'flows.mjs', 'bots.mjs', 'tournament.mjs'];
 
 function run(command, args, options = {}) {
   return new Promise((resolve, reject) => {

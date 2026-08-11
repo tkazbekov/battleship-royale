@@ -7,7 +7,7 @@
     "build": "pnpm -r build",
     "test": "pnpm --filter @battleship/shared build && pnpm --filter @battleship/server test && pnpm --filter @battleship/client test",
     "lint": "pnpm --filter @battleship/shared build && pnpm -r lint",
-    "smoke": "node scripts/smoke/ffa.mjs && node scripts/smoke/teams.mjs && node scripts/smoke/flows.mjs && node scripts/smoke/bots.mjs",
+    "smoke": "node scripts/smoke/ffa.mjs && node scripts/smoke/teams.mjs && node scripts/smoke/flows.mjs && node scripts/smoke/bots.mjs && node scripts/smoke/tournament.mjs",
     "smoke:ci": "pnpm build && node scripts/smoke/run.mjs"
   },
   "packageManager": "pnpm@10.32.1",

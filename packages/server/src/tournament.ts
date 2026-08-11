@@ -8,7 +8,13 @@ import type {
   TournamentStanding,
   TournamentView,
 } from '@battleship/shared';
-import { pointsForPlace } from '@battleship/shared';
+import {
+  pointsForPlace,
+  normalizeMatchTimeLimit,
+  DEFAULT_GROUP_SIZE,
+  MIN_GROUP_SIZE,
+  MAX_PLAYERS,
+} from '@battleship/shared';
 import { shuffle } from './engine/game-engine.js';
 
 /**
@@ -60,6 +66,61 @@ export function deleteTournament(id: string): void {
   const t = tournaments.get(id);
   if (t) codes.delete(t.code);
   tournaments.delete(id);
+}
+
+function generateCode(): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let code = '';
+  for (let i = 0; i < 6; i++) code += chars[Math.floor(Math.random() * chars.length)];
+  return code;
+}
+
+export function createTournament(
+  hostPlayerId: string,
+  hostName: string,
+  options: { groupSize?: unknown; matchTimeLimit?: unknown } = {},
+): Tournament {
+  let code = generateCode();
+  while (codes.has(code)) code = generateCode();
+
+  const groupSize =
+    typeof options.groupSize === 'number' && Number.isFinite(options.groupSize)
+      ? Math.max(MIN_GROUP_SIZE, Math.min(MAX_PLAYERS, Math.floor(options.groupSize)))
+      : DEFAULT_GROUP_SIZE;
+
+  const t: Tournament = {
+    id: uuidv4(),
+    code,
+    hostId: hostPlayerId,
+    format: 'ffa',
+    phase: 'lobby',
+    settings: {
+      groupSize,
+      matchTimeLimit: normalizeMatchTimeLimit(options.matchTimeLimit),
+    },
+    entrants: new Map(),
+    rounds: [],
+    createdAt: Date.now(),
+  };
+
+  const host = makeEntrant(hostName, [hostPlayerId]);
+  t.entrants.set(host.id, host);
+
+  storeTournament(t);
+  return t;
+}
+
+const BOT_ENTRANT_NAMES = [
+  'Commodore Byte', 'Admiral Nought', 'Captain Cipher', 'Bosun Binary',
+  'Ensign Echo', 'Skipper Sigma', 'Mate Modulo', 'Pilot Parity',
+  'Rear Admiral Root', 'Lieutenant Loop', 'Chief Checksum', 'Petty Officer Pi',
+];
+
+export function nextBotName(t: Tournament): string {
+  const taken = new Set([...t.entrants.values()].map((e) => e.displayName));
+  return (
+    BOT_ENTRANT_NAMES.find((n) => !taken.has(n)) ?? `Bot ${t.entrants.size + 1}`
+  );
 }
 
 export function makeEntrant(
@@ -235,6 +296,39 @@ export function computeStandings(t: Tournament): TournamentStanding[] {
     roundsPlayed: e.roundsPlayed,
     eliminatedInRound: e.eliminatedInRound,
   }));
+}
+
+/**
+ * Drops tournaments nobody is coming back to.
+ *
+ * A tournament outlives its matches by design, so nothing else would ever
+ * collect it — the same leak bots created for matches, one level up. Judged on
+ * whether any human entrant is still connected, since a bracket of bots has
+ * nobody to show a result to.
+ */
+export function cleanupStaleTournaments(
+  isConnected: (playerId: string) => boolean,
+  finishedTtlMs = 10 * 60 * 1000,
+  now = Date.now(),
+): string[] {
+  const removed: string[] = [];
+
+  for (const t of [...tournaments.values()]) {
+    const watched = [...t.entrants.values()].some(
+      (e) => !e.isBot && e.playerIds.some(isConnected),
+    );
+
+    const stale =
+      !watched ||
+      (t.phase === 'finished' && now - (t.finishedAt ?? now) > finishedTtlMs);
+
+    if (stale) {
+      deleteTournament(t.id);
+      removed.push(t.id);
+    }
+  }
+
+  return removed;
 }
 
 export function toTournamentView(t: Tournament, viewerId?: string): TournamentView {

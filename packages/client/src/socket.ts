@@ -7,6 +7,8 @@ import {
   applyPlayerLeft,
   applyHostChanged,
   applyRosterUpdated,
+  applyMatchSearchStarted,
+  applyMatchSearchCancelled,
   applyMatchFound,
   applyMatchAbandoned,
   applyPlacementStarted,
@@ -101,6 +103,14 @@ export function connectSocket(displayName: string) {
 
   socket.on('roster_updated', (data) => {
     applyRosterUpdated(data);
+  });
+
+  socket.on('match_search_started', (data) => {
+    applyMatchSearchStarted(data);
+  });
+
+  socket.on('match_search_cancelled', () => {
+    applyMatchSearchCancelled();
   });
 
   // --- Placement events ---
@@ -208,6 +218,17 @@ export function emitCreateRoom(maxPlayers?: number, mode: MatchMode = 'ffa') {
   if (!guardedEmit('create_room', { maxPlayers, mode })) {
     setLobbyMode('idle');
   }
+}
+
+export function emitFindMatch(maxPlayers: number, mode: MatchMode) {
+  setLobbyMode('searching');
+  if (!guardedEmit('find_match', { maxPlayers, mode })) {
+    setLobbyMode('idle');
+  }
+}
+
+export function emitCancelMatchSearch() {
+  guardedEmit('cancel_match_search', {});
 }
 
 export function emitSetTeam(teamId: TeamId) {

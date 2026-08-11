@@ -15,6 +15,8 @@ import {
   emitStartGame,
   emitSetTeam,
   emitAutoBalanceTeams,
+  emitFindMatch,
+  emitCancelMatchSearch,
 } from '../socket';
 import { PlayerList } from '../components/PlayerList';
 import './LobbyScreen.css';
@@ -44,6 +46,7 @@ export function LobbyScreen() {
 
   const matchMode = useGameStore((s) => s.mode);
   const myTeamId = useGameStore((s) => s.myTeamId);
+  const search = useGameStore((s) => s.search);
 
   const teamCounts = {
     A: players.filter((p) => p.teamId === 'A').length,
@@ -98,6 +101,24 @@ export function LobbyScreen() {
               Set Sail
             </button>
           </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (lobbyMode === 'searching') {
+    return (
+      <div className="lobby animate-in">
+        <div className="lobby__card">
+          <h2>Finding a match…</h2>
+          <p className="lobby__hint">
+            {search
+              ? `${search.mode === 'teams' ? 'Teams' : 'Free-for-all'} · ${search.waiting}/${search.target} captains ready`
+              : 'Joining the queue…'}
+          </p>
+          <button className="btn-secondary" onClick={emitCancelMatchSearch}>
+            Cancel
+          </button>
         </div>
       </div>
     );
@@ -220,7 +241,13 @@ export function LobbyScreen() {
           </span>
         </div>
         <div className="lobby__actions">
-          <button className="btn-primary" onClick={handleCreate}>
+          <button
+            className="btn-primary"
+            onClick={() => emitFindMatch(roomSize, mode)}
+          >
+            Quick Match
+          </button>
+          <button className="btn-secondary" onClick={handleCreate}>
             Create Room
           </button>
           <button className="btn-secondary" onClick={() => setShowJoin(!showJoin)}>

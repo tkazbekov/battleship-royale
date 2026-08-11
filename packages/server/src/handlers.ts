@@ -25,7 +25,17 @@ import {
   setPlayerTeam,
   autoBalanceTeams,
   resetForRematch,
+  reassignHostIfNeeded,
+  cleanupMatch,
 } from './match-manager.js';
+import {
+  type QueueEntry,
+  enqueue,
+  dequeue,
+  isQueued,
+  queueDepth,
+  normalizeTarget,
+} from './matchmaking.js';
 import { getMatch, getPlayerView, toPublicPlayerInfo } from './state-manager.js';
 import {
   validatePlacement,
@@ -373,6 +383,91 @@ function leaveWaitingRoom(io: Server, socket: Socket, matchId: string, playerId:
   }
 }
 
+/**
+ * Turns a full queue party into a live match and drops everyone straight into
+ * placement — there is no host and nothing to wait for, so a quick match skips
+ * the waiting room entirely.
+ */
+function startQuickMatch(io: Server, party: QueueEntry[]): void {
+  const [first, ...rest] = party;
+  const mode = first.mode;
+
+  const match = createRoom(first.playerId, first.displayName, {
+    maxPlayers: party.length,
+    mode,
+  });
+  match.settings.isPrivate = false;
+
+  for (const entry of rest) {
+    joinRoom(match.id, entry.playerId, entry.displayName);
+  }
+
+  if (mode === 'teams') autoBalanceTeams(match);
+
+  // Anyone who dropped between queueing and now can't be seated.
+  const seated = party.filter((entry) => {
+    const session = getSessionByPlayerId(entry.playerId);
+    if (!session?.socketId) {
+      match.players.delete(entry.playerId);
+      return false;
+    }
+    session.matchId = match.id;
+    io.sockets.sockets.get(session.socketId)?.join(match.id);
+    return true;
+  });
+
+  if (seated.length < MIN_PLAYERS) {
+    // Put the survivors back in the queue rather than starting a dead match.
+    for (const entry of seated) {
+      const session = getSessionByPlayerId(entry.playerId);
+      if (session) session.matchId = null;
+      if (session?.socketId) {
+        io.sockets.sockets.get(session.socketId)?.leave(match.id);
+        io.to(session.socketId).emit('error', {
+          code: ErrorCode.MATCHMAKING_FAILED,
+          message: 'The other captains dropped out — searching again',
+        });
+      }
+      enqueue(entry);
+    }
+    cleanupMatch(match.id);
+    return;
+  }
+
+  reassignHostIfNeeded(match);
+
+  const players = [...match.players.values()].map(toPublicPlayerInfo);
+  for (const entry of seated) {
+    const session = getSessionByPlayerId(entry.playerId);
+    if (!session?.socketId) continue;
+    io.to(session.socketId).emit('match_found', {
+      matchId: match.id,
+      inviteCode: match.settings.inviteCode!,
+      players,
+      boardSize: match.boardSize,
+      maxPlayers: match.settings.maxPlayers,
+      mode: match.settings.mode,
+      hostId: match.hostId,
+    });
+  }
+
+  const started = startGame(match.id, match.hostId);
+  if (!started.ok) {
+    io.to(match.id).emit('error', {
+      code: ErrorCode.MATCHMAKING_FAILED,
+      message: started.error.message,
+    });
+    return;
+  }
+
+  io.to(match.id).emit('placement_started', {
+    boardSize: match.boardSize,
+    timeLimit: match.settings.placementTimeLimit,
+    shipDefs: SHIP_DEFINITIONS,
+  });
+  startPlacementTimer(io, match.id);
+}
+
 // --- Rematch ---
 
 function rematchTally(match: MatchState) {
@@ -578,6 +673,47 @@ export function registerHandlers(io: Server, socket: Socket): void {
     broadcastRoster(match.id);
   });
 
+  socket.on('find_match', (data: unknown) => {
+    clearStaleMatch(io, session, socket);
+    if (!requireNoMatch(session, socket)) return;
+
+    if (isQueued(session.id)) {
+      emitError(socket, ErrorCode.ALREADY_IN_MATCH, 'You are already searching');
+      return;
+    }
+
+    const mode: MatchMode =
+      isObject(data) && data.mode === 'teams' ? 'teams' : 'ffa';
+    let target = normalizeTarget(isObject(data) ? data.maxPlayers : undefined);
+    // Teams split down the middle, so an odd party would strand someone.
+    if (mode === 'teams' && target % 2 !== 0) target += 1;
+
+    const party = enqueue({
+      playerId: session.id,
+      displayName: session.displayName,
+      mode,
+      target,
+      queuedAt: Date.now(),
+    });
+
+    if (!party) {
+      socket.emit('match_search_started', {
+        mode,
+        target,
+        waiting: queueDepth(mode, target),
+      });
+      return;
+    }
+
+    startQuickMatch(io, party);
+  });
+
+  socket.on('cancel_match_search', () => {
+    if (dequeue(session.id)) {
+      socket.emit('match_search_cancelled', {});
+    }
+  });
+
   socket.on('start_game', () => {
     if (!requireMatch(session, socket)) return;
 
@@ -776,6 +912,10 @@ export function registerHandlers(io: Server, socket: Socket): void {
   });
 
   socket.on('disconnect', () => {
+    // Never leave a departed player in the queue — they'd be seated into a
+    // match they can't play and stall it until their reconnect window expires.
+    dequeue(session.id);
+
     if (!session.matchId) return;
 
     const match = getMatch(session.matchId);

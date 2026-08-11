@@ -30,7 +30,9 @@ export interface GameState {
   isRoomCreator: boolean;
   hostId: string | null;
   maxPlayers: number;
-  lobbyMode: 'idle' | 'creating' | 'joining' | 'waiting';
+  lobbyMode: 'idle' | 'creating' | 'joining' | 'waiting' | 'searching';
+  /** Quick match search state, set while lobbyMode is 'searching'. */
+  search: { mode: MatchMode; target: number; waiting: number } | null;
 
   // Match (mirrors PlayerView)
   matchId: string | null;
@@ -109,6 +111,7 @@ const initialGameState = {
   hostId: null,
   maxPlayers: MAX_PLAYERS,
   lobbyMode: 'idle' as const,
+  search: null,
   matchId: null,
   phase: null,
   boardSize: 10,
@@ -262,10 +265,23 @@ export function applyMatchFound(data: {
     mode: data.mode,
     myTeamId: data.players.find((p) => p.id === s.myPlayerId)?.teamId,
     hostId: data.hostId,
+    search: null,
     isRoomCreator: data.hostId === s.myPlayerId,
     phase: 'waiting' as const,
     lobbyMode: 'waiting' as const,
   }));
+}
+
+export function applyMatchSearchStarted(data: {
+  mode: MatchMode;
+  target: number;
+  waiting: number;
+}) {
+  useGameStore.setState({ lobbyMode: 'searching', search: data });
+}
+
+export function applyMatchSearchCancelled() {
+  useGameStore.setState({ lobbyMode: 'idle', search: null });
 }
 
 export function applyRosterUpdated(data: { players: PublicPlayerInfo[] }) {

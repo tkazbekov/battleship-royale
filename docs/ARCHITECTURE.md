@@ -384,7 +384,7 @@ Per socket, not per client: someone opening many connections gets many buckets. 
 
 ## Testing
 
-**Unit (`pnpm test`).** Server: GameEngine, matchmaking queue, rate limiter. Client: the tap resolver. No server process, no mocking. 86 tests across both packages.
+**Unit (`pnpm test`).** Server: GameEngine, matchmaking queue, rate limiter — pure, no mocking. Client: the tap resolver, plus component tests rendering the real screens in jsdom to drive the touch flow. 96 tests across both packages.
 
 **Smoke (`pnpm smoke:ci`).** `scripts/smoke/` drives a real server over Socket.IO, one client per player, playing whole matches out. `run.mjs` owns the server lifecycle. `pnpm smoke` targets an already-running server on 3001 for local iteration.
 
@@ -421,6 +421,14 @@ resolveTap (client)          # what a tap on a cell should do
 ├── coarse, nothing aimed → aim
 ├── coarse, same cell again → commit
 └── coarse, different cell → re-aim, never fire
+
+Touch flow (client)          # real screens in jsdom, real events
+├── mouse click fires / places immediately
+├── first tap aims — no shot, no placement, preview visible
+├── second tap at the same cell commits
+├── second tap elsewhere re-aims
+├── taps ignored when it isn't your turn
+└── synthetic mouseenter after a tap must not reach the ghost
 
 RateLimiter                  # injected clock, so these assert arithmetic
 ├── full burst allowed, next denied
@@ -527,7 +535,7 @@ Prometheus + Grafana. Metrics: connection count (gauge), match creation rate, ma
 | Persistence | A restart loses live matches |
 | Auth / profiles | Anonymous sessions only, so no history or skill rating |
 | Connection flooding | Limiting is per socket, so opening many connections multiplies the budget. Needs per-IP limits and a trustworthy client address |
-| Real-device testing | Touch support is built and unit tested, but has only been exercised in a desktop browser — never on actual hardware |
+| Real-device testing | The touch flow is covered by component tests in jsdom, but has never run on actual hardware — nothing verifies that a ~22px cell is comfortable under a thumb, or that layout holds on a real notched phone |
 | Multi-team | Two fleets only; no 2v2v2 |
 | Open spectating | Only eliminated players can watch; no spectate-from-a-link |
 | Drain mode | Deploys kill live matches |

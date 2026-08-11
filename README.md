@@ -74,7 +74,7 @@ The game engine is pure functions, tested without networking. Teams aren't a for
 
 ## Testing
 
-**`pnpm test`** — 86 unit tests across both packages. Server engine, matchmaking queue and rate limiter; client tap resolver. No server process, no mocking.
+**`pnpm test`** — 96 tests across both packages. Server: engine, matchmaking queue, rate limiter. Client: the tap resolver plus component tests that render the real screens in jsdom and drive the touch flow with real events.
 
 **`pnpm smoke:ci`** — [`scripts/smoke/`](scripts/smoke) drives a real server over Socket.IO, one client per player, playing whole matches out. Covers the event protocol, turn flow, reconnection, and ship privacy as it goes over the wire.
 

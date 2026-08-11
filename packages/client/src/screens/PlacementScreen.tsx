@@ -1,8 +1,8 @@
-import { useState, useCallback, useMemo } from 'react';
+import { useState, useCallback, useMemo, useEffect } from 'react';
 import { SHIP_DEFINITIONS } from '@battleship/shared';
 import type { Cell as CellType, ShipPlacement, Ship } from '@battleship/shared';
 import { useGameStore } from '../store';
-import { emitPlaceShips } from '../socket';
+import { emitPlaceShips, emitPlacementPreview, cancelPlacementPreview } from '../socket';
 import { useKeyboardShortcut } from '../hooks/useKeyboardShortcut';
 import { Board } from '../components/Board';
 import { ShipTray } from '../components/ShipTray';
@@ -78,8 +78,30 @@ export function PlacementScreen() {
   const toggleOrientation = useGameStore((s) => s.toggleOrientation);
   const addPlacedShip = useGameStore((s) => s.addPlacedShip);
   const removePlacedShip = useGameStore((s) => s.removePlacedShip);
+  const mode = useGameStore((s) => s.mode);
+  const allyPlacements = useGameStore((s) => s.allyPlacements);
 
   const [hoverCell, setHoverCell] = useState<CellType | null>(null);
+
+  const allyCells = useMemo(() => {
+    const keys = new Set<string>();
+    if (mode !== 'teams') return keys;
+    for (const ally of allyPlacements) {
+      for (const ship of ally.ships) {
+        for (const c of ship.cells) keys.add(`${c.x},${c.y}`);
+      }
+    }
+    return keys;
+  }, [mode, allyPlacements]);
+
+  // Stream the working fleet to teammates so they can place around it. The
+  // emitter throttles; this only has to fire on every change.
+  useEffect(() => {
+    if (mode !== 'teams' || placementReady) return;
+    emitPlacementPreview(placedShips);
+  }, [mode, placementReady, placedShips]);
+
+  useEffect(() => cancelPlacementPreview, []);
 
   const selectedDef = selectedShipType
     ? SHIP_DEF_MAP.get(selectedShipType) ?? null
@@ -91,10 +113,21 @@ export function PlacementScreen() {
     const inBounds = isWithinBounds(cells, boardSize);
     const otherPlacements = placedShips.filter((p) => p.type !== selectedShipType);
     const overlaps = overlapsOwnShips(cells, otherPlacements);
-    return { cells, valid: inBounds && !overlaps };
-  }, [selectedDef, hoverCell, orientation, boardSize, placedShips, selectedShipType]);
+    // Landing on a teammate is legal — flagged, never blocked.
+    const warn = cells.some((c) => allyCells.has(`${c.x},${c.y}`));
+    return { cells, valid: inBounds && !overlaps, warn };
+  }, [selectedDef, hoverCell, orientation, boardSize, placedShips, selectedShipType, allyCells]);
 
   const myShips = useMemo(() => placementsToShips(placedShips), [placedShips]);
+
+  const overlapCount = useMemo(
+    () =>
+      myShips.reduce(
+        (n, ship) => n + ship.cells.filter((c) => allyCells.has(`${c.x},${c.y}`)).length,
+        0,
+      ),
+    [myShips, allyCells],
+  );
 
   const handleCellClick = useCallback(
     (x: number, y: number) => {
@@ -166,6 +199,7 @@ export function PlacementScreen() {
           size={boardSize}
           mode="placement"
           myShips={myShips}
+          allyPlacements={allyPlacements}
           ghost={ghost}
           onCellClick={handleCellClick}
           onCellHover={handleCellHover}
@@ -187,8 +221,15 @@ export function PlacementScreen() {
           >
             {placementReady ? 'Waiting for others...' : allPlaced ? 'Ready!' : 'Place all ships first'}
           </button>
+          {overlapCount > 0 && (
+            <p className="placement__warning">
+              {overlapCount} cell{overlapCount === 1 ? '' : 's'} overlap your ally — one
+              enemy shot would hit you both.
+            </p>
+          )}
           <p className="placement__hint">
             Click a ship, then click the board to place. Right-click to remove. Space to rotate.
+            {mode === 'teams' && ' Your ally shows dashed as they place.'}
           </p>
         </div>
       </div>

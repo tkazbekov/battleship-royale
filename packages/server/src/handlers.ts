@@ -4,6 +4,7 @@ import type {
   GameOverResult,
   MatchState,
   MatchMode,
+  Ship,
   Shot,
   TeamId,
 } from '@battleship/shared';
@@ -12,6 +13,7 @@ import {
   TEAM_IDS,
   MIN_PLAYERS,
   QUEUE_TIMEOUT,
+  PLACEMENT_PREVIEW_INTERVAL,
   REMATCH_VOTE_TIMEOUT,
   REMATCH_MAJORITY_TIMEOUT,
   ErrorCode,
@@ -43,10 +45,12 @@ import {
 import { getMatch, getPlayerView, toPublicPlayerInfo } from './state-manager.js';
 import {
   validatePlacement,
+  shipsFromPlacements,
   processShot,
   checkGameOver,
   resolveByTimeLimit,
   autoPlaceShips,
+  alliesOf,
 } from './engine/game-engine.js';
 import {
   setTurnTimer,
@@ -154,6 +158,52 @@ function requireNoMatch(session: Session, socket: Socket): boolean {
     return false;
   }
   return true;
+}
+
+/**
+ * Sends one player's fleet to their living teammates and nobody else.
+ *
+ * Targets ally sockets individually rather than the match room — a room
+ * broadcast here would hand every opponent the ship positions the entire
+ * design is built to protect.
+ */
+function sendAllyPlacement(
+  io: Server,
+  match: MatchState,
+  ownerId: string,
+  ships: Ship[],
+  confirmed: boolean,
+): void {
+  if (match.settings.mode !== 'teams') return;
+
+  for (const allyId of alliesOf(match, ownerId)) {
+    const ally = match.players.get(allyId);
+    if (!ally?.alive) continue;
+
+    const session = getSessionByPlayerId(allyId);
+    if (!session?.socketId) continue;
+
+    io.to(session.socketId).emit('ally_placement', {
+      playerId: ownerId,
+      ships,
+      confirmed,
+    });
+  }
+}
+
+/** Cells occupied by a player's living teammates, as "x,y" keys. */
+function allyCellKeys(match: MatchState, playerId: string): Set<string> {
+  const keys = new Set<string>();
+
+  for (const allyId of alliesOf(match, playerId)) {
+    const ally = match.players.get(allyId);
+    if (!ally?.alive) continue;
+    for (const ship of ally.ships) {
+      for (const cell of ship.cells) keys.add(`${cell.x},${cell.y}`);
+    }
+  }
+
+  return keys;
 }
 
 /** Pushes a fresh player-specific view to one player, if they're connected. */
@@ -375,11 +425,16 @@ function startPlacementTimer(io: Server, matchId: string): void {
               ? 'horizontal' as const
               : 'vertical' as const,
           }));
-          const placements = autoPlaceShips(current.boardSize, existing);
+          const placements = autoPlaceShips(
+            current.boardSize,
+            existing,
+            allyCellKeys(current, playerId),
+          );
           const result = validatePlacement(current.boardSize, placements);
           if (result.ok) {
             player.ships = result.data;
             player.placementReady = true;
+            sendAllyPlacement(io, current, playerId, player.ships, true);
             matchLog(matchId).info({
               event: 'placement_autofilled',
               playerId,
@@ -1011,6 +1066,30 @@ export function registerHandlers(io: Server, socket: Socket): void {
     startPlacementTimer(io, match.id);
   });
 
+  // Streamed while a teammate is still arranging their fleet. Deliberately
+  // silent on rejection: this fires on every placement change, so an error
+  // response would spam the client's toast for something the player can't act
+  // on. A dropped preview costs nothing — the next one carries full state.
+  let lastPreviewAt = 0;
+
+  on('placement_preview', (data: unknown) => {
+    if (!isPlaceShipsPayload(data)) return;
+    if (!session.matchId) return;
+
+    const match = getMatch(session.matchId);
+    if (!match || match.phase !== 'placing') return;
+    if (match.settings.mode !== 'teams') return;
+
+    const player = match.players.get(session.id);
+    if (!player || player.placementReady) return;
+
+    const now = Date.now();
+    if (now - lastPreviewAt < PLACEMENT_PREVIEW_INTERVAL * 0.7) return;
+    lastPreviewAt = now;
+
+    sendAllyPlacement(io, match, session.id, shipsFromPlacements(data.ships), false);
+  });
+
   on('place_ships', (data: unknown) => {
     if (!isPlaceShipsPayload(data)) {
       emitError(socket, ErrorCode.INVALID_PAYLOAD, 'Malformed event payload');
@@ -1040,6 +1119,9 @@ export function registerHandlers(io: Server, socket: Socket): void {
 
     player.ships = result.data;
     player.placementReady = true;
+
+    // Teammates swap their provisional copy for the authoritative one.
+    sendAllyPlacement(io, match, session.id, player.ships, true);
 
     io.to(match.id).emit('player_ready', { playerId: session.id });
 

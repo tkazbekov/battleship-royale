@@ -8,6 +8,15 @@ export type BoardMode = 'placement' | 'combat' | 'fleet';
 interface GhostShip {
   cells: CellType[];
   valid: boolean;
+  /** Legal, but lands on a teammate — shown as a warning, not a rejection. */
+  warn?: boolean;
+}
+
+/** A teammate's fleet during placement; provisional until they submit. */
+export interface AllyPlacement {
+  playerId: string;
+  ships: Ship[];
+  confirmed: boolean;
 }
 
 interface BoardProps {
@@ -16,6 +25,8 @@ interface BoardProps {
   myShips?: Ship[];
   /** Teammates' fleets, shown alongside your own in teams mode. */
   allyShips?: RevealedShip[];
+  /** Teammates mid-placement — placement mode only. */
+  allyPlacements?: AllyPlacement[];
   /** Teammate ids, so their shots read as the team's on the combat board. */
   allyIds?: string[];
   shots?: Shot[];
@@ -41,6 +52,7 @@ export function Board({
   mode,
   myShips = [],
   allyShips = [],
+  allyPlacements = [],
   allyIds = [],
   shots = [],
   sunkShips = [],
@@ -59,6 +71,17 @@ export function Board({
     [myPlayerId, allyIds],
   );
 
+  const allyCells = useMemo(() => {
+    const keys = new Set<string>();
+    if (mode !== 'placement') return keys;
+    for (const ally of allyPlacements) {
+      for (const ship of ally.ships) {
+        for (const cell of ship.cells) keys.add(buildKey(cell.x, cell.y));
+      }
+    }
+    return keys;
+  }, [mode, allyPlacements]);
+
   const cellStatuses = useMemo(() => {
     const statuses = new Map<string, CellStatus>();
 
@@ -73,17 +96,33 @@ export function Board({
       }
     }
 
+    // Teammates still arranging their fleet. Laid down before your own ships
+    // so yours win the cell, with the overlap flagged below.
+    if (mode === 'placement') {
+      for (const ally of allyPlacements) {
+        for (const ship of ally.ships) {
+          for (const cell of ship.cells) {
+            statuses.set(
+              buildKey(cell.x, cell.y),
+              ally.confirmed ? 'ally' : 'ally-preview',
+            );
+          }
+        }
+      }
+    }
+
     if (mode === 'fleet' || mode === 'placement') {
       for (const ship of myShips) {
         for (const cell of ship.cells) {
           const key = buildKey(cell.x, cell.y);
           const isHit = ship.hits.some((h) => h.x === cell.x && h.y === cell.y);
+          const onAlly = mode === 'placement' && allyCells.has(key);
           if (ship.sunk) {
             statuses.set(key, 'ship-sunk');
           } else if (isHit) {
             statuses.set(key, 'ship-hit');
           } else {
-            statuses.set(key, 'ship');
+            statuses.set(key, onAlly ? 'ship-overlap' : 'ship');
           }
         }
       }
@@ -131,16 +170,22 @@ export function Board({
     }
 
     if (ghost) {
+      const ghostStatus: CellStatus = !ghost.valid
+        ? 'ghost-invalid'
+        : ghost.warn
+          ? 'ghost-warn'
+          : 'ghost-valid';
       for (const cell of ghost.cells) {
         const key = buildKey(cell.x, cell.y);
-        if (!statuses.has(key)) {
-          statuses.set(key, ghost.valid ? 'ghost-valid' : 'ghost-invalid');
+        // Ghost may sit on an ally preview — that's exactly what warn flags.
+        if (!statuses.has(key) || statuses.get(key) === 'ally-preview' || statuses.get(key) === 'ally') {
+          statuses.set(key, ghostStatus);
         }
       }
     }
 
     return statuses;
-  }, [mode, myShips, allyShips, shots, sunkShips, myPlayerId, teamIds, ghost]);
+  }, [mode, myShips, allyShips, allyPlacements, allyCells, shots, sunkShips, myPlayerId, teamIds, ghost]);
 
   const lastShotKey = lastShot ? buildKey(lastShot.x, lastShot.y) : null;
 

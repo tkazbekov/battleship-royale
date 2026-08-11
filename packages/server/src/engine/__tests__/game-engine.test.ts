@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   validatePlacement,
+  shipsFromPlacements,
   processShot,
   checkElimination,
   checkGameOver,
@@ -675,6 +676,91 @@ describe('buildTurnOrder', () => {
     const players = Array.from({ length: 5 }, (_, i) => makePlayer(`p${i}`, []));
     const order = buildTurnOrder(players, 'ffa');
     expect([...order].sort()).toEqual(players.map((p) => p.id).sort());
+  });
+});
+
+describe('shipsFromPlacements', () => {
+  it('builds cells for both orientations', () => {
+    const ships = shipsFromPlacements([
+      { type: 'Destroyer', origin: { x: 2, y: 3 }, direction: 'horizontal' },
+      { type: 'Patrol Boat', origin: { x: 7, y: 1 }, direction: 'vertical' },
+    ]);
+
+    expect(ships[0].cells).toEqual([
+      { x: 2, y: 3 },
+      { x: 3, y: 3 },
+      { x: 4, y: 3 },
+    ]);
+    expect(ships[1].cells).toEqual([
+      { x: 7, y: 1 },
+      { x: 7, y: 2 },
+    ]);
+    expect(ships.every((s) => s.hits.length === 0 && !s.sunk)).toBe(true);
+  });
+
+  it('accepts a partial fleet', () => {
+    // A teammate mid-placement has some ships down and some to go — unlike
+    // validatePlacement, this must not reject that.
+    expect(shipsFromPlacements([
+      { type: 'Carrier', origin: { x: 1, y: 1 }, direction: 'horizontal' },
+    ])).toHaveLength(1);
+    expect(shipsFromPlacements([])).toEqual([]);
+  });
+
+  it('skips unknown ship types instead of failing the batch', () => {
+    const ships = shipsFromPlacements([
+      { type: 'Carrier', origin: { x: 1, y: 1 }, direction: 'horizontal' },
+      { type: 'Dreadnought', origin: { x: 1, y: 5 }, direction: 'horizontal' },
+    ]);
+    expect(ships.map((s) => s.type)).toEqual(['Carrier']);
+  });
+
+  it('does not enforce bounds or overlap', () => {
+    // Previews are presentation only; the strict check happens on submit.
+    const ships = shipsFromPlacements([
+      { type: 'Carrier', origin: { x: 99, y: 99 }, direction: 'horizontal' },
+      { type: 'Battleship', origin: { x: 99, y: 99 }, direction: 'horizontal' },
+    ]);
+    expect(ships).toHaveLength(2);
+  });
+});
+
+describe('autoPlaceShips avoiding ally cells', () => {
+  function cellsOf(placements: ShipPlacement[]): Set<string> {
+    const keys = new Set<string>();
+    for (const s of shipsFromPlacements(placements)) {
+      for (const c of s.cells) keys.add(`${c.x},${c.y}`);
+    }
+    return keys;
+  }
+
+  it('keeps clear of the avoid set on an open board', () => {
+    // Reserve the top three rows of a 15x15; 17 ship cells fit easily below.
+    const avoid = new Set<string>();
+    for (let y = 1; y <= 3; y++) for (let x = 1; x <= 15; x++) avoid.add(`${x},${y}`);
+
+    for (let run = 0; run < 20; run++) {
+      const placed = cellsOf(autoPlaceShips(15, [], avoid));
+      expect([...placed].some((k) => avoid.has(k))).toBe(false);
+    }
+  });
+
+  it('still places every ship when the avoid set covers almost everything', () => {
+    // Preference, not a constraint — a player who timed out must never end up
+    // with an unplaceable fleet because their ally took the good spots.
+    const avoid = new Set<string>();
+    for (let y = 1; y <= 10; y++) for (let x = 1; x <= 10; x++) avoid.add(`${x},${y}`);
+
+    const placements = autoPlaceShips(10, [], avoid);
+    expect(placements).toHaveLength(SHIP_DEFINITIONS.length);
+    expect(validatePlacement(10, placements).ok).toBe(true);
+  });
+
+  it('produces valid placements with and without an avoid set', () => {
+    for (let run = 0; run < 20; run++) {
+      expect(validatePlacement(12, autoPlaceShips(12, [], new Set(['1,1', '2,2']))).ok).toBe(true);
+      expect(validatePlacement(12, autoPlaceShips(12, [])).ok).toBe(true);
+    }
   });
 });
 

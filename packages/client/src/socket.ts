@@ -1,5 +1,6 @@
 import { io, type Socket } from 'socket.io-client';
 import type { ShipPlacement, GameError, MatchMode, TeamId } from '@battleship/shared';
+import { PLACEMENT_PREVIEW_INTERVAL } from '@battleship/shared';
 import {
   useGameStore,
   applyRoomCreated,
@@ -15,6 +16,7 @@ import {
   applyMatchAbandoned,
   applyPlacementStarted,
   applyPlayerReady,
+  applyAllyPlacement,
   applyCombatStarted,
   applyShotResult,
   applyTurnChange,
@@ -131,6 +133,10 @@ export function connectSocket(displayName: string) {
 
   socket.on('player_ready', (data) => {
     applyPlayerReady(data);
+  });
+
+  socket.on('ally_placement', (data) => {
+    applyAllyPlacement(data);
   });
 
   // --- Combat events ---
@@ -269,9 +275,40 @@ export function emitStartGame() {
 }
 
 export function emitPlaceShips(ships: ShipPlacement[]) {
+  cancelPlacementPreview();
   if (guardedEmit('place_ships', { ships })) {
     useGameStore.setState({ placementReady: true });
   }
+}
+
+// Trailing-edge throttle: the last state a player lands on always reaches
+// their teammate, even if that change fell inside the window.
+let previewTimer: ReturnType<typeof setTimeout> | null = null;
+let previewPending: ShipPlacement[] | null = null;
+let previewSentAt = 0;
+
+function flushPlacementPreview() {
+  previewTimer = null;
+  if (!previewPending) return;
+  const ships = previewPending;
+  previewPending = null;
+  previewSentAt = Date.now();
+  socket?.emit('placement_preview', { ships });
+}
+
+export function emitPlacementPreview(ships: ShipPlacement[]) {
+  if (!socket?.connected) return;
+  previewPending = ships;
+
+  const wait = Math.max(0, PLACEMENT_PREVIEW_INTERVAL - (Date.now() - previewSentAt));
+  if (previewTimer) clearTimeout(previewTimer);
+  previewTimer = setTimeout(flushPlacementPreview, wait);
+}
+
+export function cancelPlacementPreview() {
+  if (previewTimer) clearTimeout(previewTimer);
+  previewTimer = null;
+  previewPending = null;
 }
 
 export function emitFireShot(x: number, y: number) {

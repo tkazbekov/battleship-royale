@@ -13,8 +13,12 @@ export type CellStatus =
   | 'ally-hit'
   | 'ally-sunk'
   | 'ally-miss'
+  // Placement: a teammate still arranging, and your ship sitting on top of one.
+  | 'ally-preview'
+  | 'ship-overlap'
   | 'ghost-valid'
   | 'ghost-invalid'
+  | 'ghost-warn'
   | 'target';
 
 interface CellProps {

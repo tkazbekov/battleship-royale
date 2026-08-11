@@ -64,6 +64,11 @@ export interface GameState {
   orientation: 'horizontal' | 'vertical';
   placedShips: ShipPlacement[];
   placementReady: boolean;
+  /**
+   * Teammates' fleets during placement. `confirmed` false means they're still
+   * arranging — the copy is provisional and will be replaced when they submit.
+   */
+  allyPlacements: { playerId: string; ships: Ship[]; confirmed: boolean }[];
   readyPlayerIds: string[];
   shipDefs: { type: string; size: number }[];
 
@@ -139,6 +144,7 @@ const initialGameState = {
   orientation: 'horizontal' as const,
   placedShips: [],
   placementReady: false,
+  allyPlacements: [] as { playerId: string; ships: Ship[]; confirmed: boolean }[],
   readyPlayerIds: [],
   shipDefs: SHIP_DEFINITIONS,
   viewMode: 'combat' as const,
@@ -200,6 +206,17 @@ function updatePlayer(
   patch: Partial<PublicPlayerInfo>,
 ): PublicPlayerInfo[] {
   return players.map((p) => (p.id === id ? { ...p, ...patch } : p));
+}
+
+/** Collapses the flat allyShips list into one confirmed entry per teammate. */
+function groupAllyShips(
+  allyShips: RevealedShip[],
+): { playerId: string; ships: Ship[]; confirmed: boolean }[] {
+  const byOwner = new Map<string, Ship[]>();
+  for (const { ownerId, ship } of allyShips) {
+    byOwner.set(ownerId, [...(byOwner.get(ownerId) ?? []), ship]);
+  }
+  return [...byOwner].map(([playerId, ships]) => ({ playerId, ships, confirmed: true }));
 }
 
 // --- Internal actions called by socket event handlers ---
@@ -337,7 +354,23 @@ export function applyPlacementStarted(data: {
     selectedShipType: null,
     placementReady: false,
     readyPlayerIds: [],
+    // A rematch starts everyone from an empty board.
+    allyPlacements: [],
+    allyShips: [],
   });
+}
+
+export function applyAllyPlacement(data: {
+  playerId: string;
+  ships: Ship[];
+  confirmed: boolean;
+}) {
+  useGameStore.setState((s) => ({
+    allyPlacements: [
+      ...s.allyPlacements.filter((a) => a.playerId !== data.playerId),
+      data,
+    ],
+  }));
 }
 
 export function applyPlayerReady(data: { playerId: string }) {
@@ -605,6 +638,10 @@ export function applyFullState(view: PlayerView) {
     myTeamId: view.myTeamId,
     allyShips: view.allyShips,
     allyIds: view.allyIds,
+    // Rebuild the placement view from the authoritative fleets. Provisional
+    // previews are lost on reconnect, which is correct — they were never
+    // authoritative and the ally will send another within a throttle window.
+    allyPlacements: groupAllyShips(view.allyShips),
     isSpectator: view.isSpectator,
     isRoomCreator: view.hostId === s.myPlayerId,
   }));

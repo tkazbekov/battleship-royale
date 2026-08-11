@@ -37,6 +37,13 @@ export const RECONNECT_TIMEOUT = 30;
 export const QUEUE_TIMEOUT = 60;
 
 /**
+ * Throttle for streaming in-progress placements to teammates, in ms. The
+ * client throttles at this interval; the server drops anything arriving
+ * appreciably faster.
+ */
+export const PLACEMENT_PREVIEW_INTERVAL = 150;
+
+/**
  * Selectable match durations in seconds. 0 means no cap — the default, so a
  * match plays out until someone wins unless the host says otherwise.
  */

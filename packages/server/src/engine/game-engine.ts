@@ -104,6 +104,31 @@ export function shuffle<T>(arr: T[]): T[] {
   return a;
 }
 
+/**
+ * Lenient placement → Ship conversion for in-progress previews.
+ *
+ * Unlike validatePlacement this accepts a partial board, doesn't check bounds
+ * and doesn't reject overlap — a teammate mid-placement legitimately has two
+ * ships down and three to go. Unknown ship types are skipped rather than
+ * failing the whole batch.
+ */
+export function shipsFromPlacements(placements: ShipPlacement[]): Ship[] {
+  const ships: Ship[] = [];
+
+  for (const placement of placements) {
+    const def = SHIP_DEFINITIONS.find((d) => d.type === placement.type);
+    if (!def) continue;
+    ships.push({
+      type: def.type,
+      cells: cellsFromPlacement(placement, def.size),
+      hits: [],
+      sunk: false,
+    });
+  }
+
+  return ships;
+}
+
 export function validatePlacement(
   boardSize: number,
   placements: ShipPlacement[],
@@ -354,9 +379,16 @@ export function resolveByTimeLimit(state: MatchState): GameOverResult | null {
   };
 }
 
+/**
+ * @param avoidCells "x,y" keys the placement should prefer to keep clear —
+ *   teammates' ships in teams mode. Preference only: a player who ran out of
+ *   time shouldn't end up unplaceable because their ally took the good spots,
+ *   so the constraint is dropped before the search gives up.
+ */
 export function autoPlaceShips(
   boardSize: number,
   existingPlacements: ShipPlacement[],
+  avoidCells?: ReadonlySet<string>,
 ): ShipPlacement[] {
   const placed = [...existingPlacements];
   const occupied = new Set<string>();
@@ -377,7 +409,10 @@ export function autoPlaceShips(
   for (const def of remaining) {
     let placedShip = false;
 
-    for (let attempt = 0; attempt < 100; attempt++) {
+    // First 100 attempts keep clear of allies; the next 100 drop that
+    // preference so a crowded board still resolves.
+    for (let attempt = 0; attempt < 200; attempt++) {
+      const honourAvoid = attempt < 100 && avoidCells !== undefined;
       const direction: 'horizontal' | 'vertical' =
         Math.random() < 0.5 ? 'horizontal' : 'vertical';
       const maxX = direction === 'horizontal' ? boardSize - def.size + 1 : boardSize;
@@ -392,7 +427,8 @@ export function autoPlaceShips(
         (c) =>
           c.x >= 1 && c.x <= boardSize &&
           c.y >= 1 && c.y <= boardSize &&
-          !occupied.has(cellKey(c)),
+          !occupied.has(cellKey(c)) &&
+          !(honourAvoid && avoidCells.has(cellKey(c))),
       );
 
       if (valid) {

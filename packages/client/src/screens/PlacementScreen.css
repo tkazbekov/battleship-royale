@@ -42,3 +42,9 @@
     width: 100%;
   }
 }
+
+.placement__warning {
+  font-size: 0.85rem;
+  color: var(--gold);
+  text-align: center;
+}

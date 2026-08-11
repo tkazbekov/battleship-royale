@@ -77,14 +77,6 @@ All players place ships at the same time.
 
 **State:** `placing` → transitions to `combat` when all placements confirmed.
 
-**Events:**
-```
-Client → Server:  place_ships    { ships: Ship[] }
-Server → Client:  placement_started   { boardSize, timeLimit, ships (definitions) }
-Server → Client:  player_ready   { playerId }
-Server → Client:  combat_started { activePlayerId, turnTimeLimit }
-```
-
 ### Phase 2 — Combat (Round-Robin Turns)
 
 Players take turns firing one shot at the shared board.
@@ -122,16 +114,7 @@ Spectators are **never** sent live ship positions, including their old teammates
 - **Combat View** (default) — the shared board showing all shots fired, hits, misses, and revealed sunk ships. This is where you fire.
 - **Fleet View** — your own ships and any damage they've taken. Read-only, no firing allowed.
 
-**State:** `combat` → transitions to `finished` when one player remains or time limit reached.
-
-**Events:**
-```
-Client → Server:  fire_shot      { x, y }
-Server → Client:  shot_result    { x, y, playerId (who fired), results: HitResult[] }
-Server → Client:  turn_change    { activePlayerId, turnNumber }
-Server → Client:  ship_sunk      { playerId (owner), ship: Ship }
-Server → Client:  player_eliminated  { playerId, ships: Ship[] }
-```
+**State:** `combat` → transitions to `finished` when one side remains or the match clock expires.
 
 **HitResult:**
 ```typescript
@@ -164,19 +147,12 @@ When it expires the match is decided on the board as it stands — someone is st
 
 Only living players count toward a side's total, so a dead star player can't carry a wiped-out fleet.
 
-**Events:**
-```
-Server → Client:  game_over  { 
-  winner: playerId,
-  rankings: PlayerResult[]
-}
-```
-
 **PlayerResult:**
 ```typescript
 {
   playerId: string;
   displayName: string;
+  teamId?: 'A' | 'B';
   hits: number;
   misses: number;
   accuracy: number;        // hits / (hits + misses)

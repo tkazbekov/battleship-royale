@@ -25,20 +25,28 @@ graph TB
     style Server fill:#f0f7e8,stroke:#5a9e3f
 ```
 
+
+
+
+
 ## Stack
 
-| Layer | Choice |
-|-------|--------|
-| Server | Node.js 22 + TypeScript + Socket.IO |
-| Client | React 19 + Vite + Zustand |
-| Shared | `@battleship/shared` — types and constants used by both |
-| Logging | pino → stdout + rotating file |
-| Tests | Vitest (unit), Node scripts over Socket.IO (smoke) |
-| Packaging | pnpm workspace, Docker Compose |
+
+| Layer     | Choice                                                  |
+| --------- | ------------------------------------------------------- |
+| Server    | Node.js 22 + TypeScript + Socket.IO                     |
+| Client    | React 19 + Vite + Zustand                               |
+| Shared    | `@battleship/shared` — types and constants used by both |
+| Logging   | pino → stdout + rotating file                           |
+| Tests     | Vitest (unit), Node scripts over Socket.IO (smoke)      |
+| Packaging | pnpm workspace, Docker Compose                          |
+
 
 Node version is pinned in `.nvmrc`; pnpm comes from the root `packageManager` field via corepack.
 
 ---
+
+
 
 ## Project Structure
 
@@ -84,7 +92,11 @@ battleship-royale/
 
 ---
 
+
+
 ## Components
+
+
 
 ### Connection Layer
 
@@ -124,6 +136,8 @@ flowchart TD
 
     J["start_game<br/>(≥ 2 players; both sides staffed in teams mode)"] --> K["Placement phase"]
 ```
+
+
 
 Host is tracked explicitly as `hostId`. If the host leaves before the match starts, the role passes to the next connected player and `host_changed` is broadcast.
 
@@ -224,6 +238,8 @@ The combat aim is tagged with the turn it was taken on and derived rather than c
 
 ---
 
+
+
 ## Game State Flow
 
 ```mermaid
@@ -268,6 +284,10 @@ flowchart TD
     CLOCK["match clock expires"] --> GO
 ```
 
+
+
+
+
 ### Sync strategy
 
 Push model — clients never poll. Each state change broadcasts an event, and clients apply it to a local `PlayerView` copy:
@@ -282,6 +302,8 @@ A full `state_sync` is sent on rejoin, combat start, elimination and rematch. If
 The server processes one action at a time per match, so there are no race conditions to resolve.
 
 ---
+
+
 
 ## Disconnection & Reconnection
 
@@ -302,11 +324,15 @@ flowchart TD
     PHASE -->|placing / combat| ELIM["Eliminate, reveal ships"]
 ```
 
+
+
 Reconnect window is 30s, configurable per match in `MatchSettings`. Eliminated players may rejoin as spectators.
 
 Backgrounded tabs are fine — timers are server-side, and the client keeps receiving events. If the socket does drop, the standard reconnect flow handles it.
 
 ---
+
+
 
 ## Timers
 
@@ -342,6 +368,8 @@ Every timer callback is wrapped in `guarded()` — see Error Handling.
 
 ---
 
+
+
 ## Observability
 
 Structured JSON via `pino` (`packages/server/src/logger.ts`). One `event` per line, a child logger binding `matchId`:
@@ -367,6 +395,8 @@ Both are **in-process streams, not pino worker transports.** Worker transports c
 
 ---
 
+
+
 ## Error Handling
 
 ```typescript
@@ -380,6 +410,8 @@ interface GameError {
 - **Non-destructive.** Never change state; a rejected shot doesn't consume a turn or stop its timer.
 - **No exceptions for expected failures.** Engine functions return `{ ok: true, data } | { ok: false, error }`.
 
+
+
 ### Error boundary
 
 Every client event registers through `safeOn()`, every `setTimeout` callback through `guarded()`. Both catch, log, and carry on; handler failures answer the sender with `INTERNAL_ERROR`.
@@ -392,11 +424,14 @@ See [Error Codes Reference](./error-codes.md).
 
 ---
 
+
+
 ## Security
 
 **State privacy.** Ship positions live in `MatchState`; `getPlayerView()` is the only path out. A client inspecting WebSocket frames sees its own ships, its allies' ships in teams mode, all shots, and sunk ships — nothing else. Spectators never receive live positions.
 
 **Input validation.** All server-side:
+
 - Shots: within bounds, not a repeat (team-scoped in teams mode), player's turn, player alive
 - Placement: all ships present, correct sizes, in bounds, no self-overlap
 - Actions: correct phase, player in match
@@ -416,11 +451,13 @@ Per socket, not per client: someone opening many connections gets many buckets. 
 
 ---
 
+
+
 ## Testing
 
-**Unit (`pnpm test`).** Server: GameEngine, matchmaking queue, rate limiter, tournament bracket — pure, no mocking. Client: the tap resolver, plus component tests rendering the real screens in jsdom to drive the touch flow and the bracket. 160 tests across both packages.
+**Unit (**`pnpm test`**).** Server: GameEngine, matchmaking queue, rate limiter, tournament bracket — pure, no mocking. Client: the tap resolver, plus component tests rendering the real screens in jsdom to drive the touch flow and the bracket. 160 tests across both packages.
 
-**Smoke (`pnpm smoke:ci`).** `scripts/smoke/` drives a real server over Socket.IO, one client per player, playing whole matches out. `run.mjs` owns the server lifecycle. `pnpm smoke` targets an already-running server on 3001 for local iteration.
+**Smoke (**`pnpm smoke:ci`**).** `scripts/smoke/` drives a real server over Socket.IO, one client per player, playing whole matches out. `run.mjs` owns the server lifecycle. `pnpm smoke` targets an already-running server on 3001 for local iteration.
 
 The tournament suite is what caught the turn order skipping a fleet a bot had taken over: the round still finished, so every weaker assertion passed.
 
@@ -499,6 +536,8 @@ RateLimiter                  # injected clock, so these assert arithmetic
 
 ---
 
+
+
 ## Deployment
 
 ```bash
@@ -513,6 +552,8 @@ The client container waits for the server healthcheck.
 
 ---
 
+
+
 ## Asset Delivery
 
 nginx serves the Vite build. Content-hashed filenames, so bundles can be cached immutably and `index.html` on a short TTL. WebSocket traffic bypasses any CDN — it's stateful and goes direct.
@@ -521,7 +562,11 @@ Planned: CloudFront in front of the static assets. The Vite output is already CD
 
 ---
 
+
+
 ## Scaling Path
+
+
 
 ### Now
 
@@ -530,6 +575,8 @@ Single Node.js process handles matchmaking, game logic, state and connections:
 - ~1,000 concurrent WebSocket connections per process
 - ~300–500 simultaneous matches
 - ~10MB memory for all match state
+
+
 
 ### 10,000 concurrent players
 
@@ -547,10 +594,14 @@ graph TB
     N1 & N2 & NN --> Redis
 ```
 
+
+
 1. **Sticky sessions** — all players in a match must reach the same instance, since state is in-process. Route on a `matchId` cookie.
 2. **Redis-backed matchmaking** — the queue moves to a Redis list; `matchmaking.ts` is already isolated for this swap. Invite codes move too so any instance can resolve them.
 3. **Redis pub/sub** — not needed for current features (a match lives on one instance), but required for announcements, leaderboards or presence.
 4. **State persistence** — serialise match state to Redis on change for crash recovery, ~1ms per write.
+
+
 
 ### 100,000+
 
@@ -566,39 +617,48 @@ Prometheus + Grafana. Metrics: connection count (gauge), match creation rate, ma
 
 ---
 
+
+
 ## Status
 
-| Area | State |
-|------|-------|
-| Player count | 2–12, board scales 10×10 → 21×21 to hold density near 46% |
-| Modes | Free-for-all, and teams with 2, 3 or 4 fleets |
-| AI opponents | Rookie and Veteran bots; hosts add them, quick match backfills with them |
-| Matchmaking | Private rooms with invite codes, quick match queue with 60s timeout |
-| Match clock | Optional 5/10 minute cap; most hits wins, totalled per side in teams |
-| Team placement | Allies see each other's fleets as they place, with overlaps flagged |
-| Tournaments | Free-for-all group knockout, 2–32 entrants; every entrant placed and scored |
-| Spectating | Eliminated players spectate, and tournament entrants can watch any live group; no live ship data reaches them |
-| Rematch | Vote-based, window shortens on majority |
-| Disconnection | 30s reconnect window, phase-aware; rejoin as spectator after elimination. In a tournament a bot takes the fleet instead, and hands it back on reconnect |
-| Timers | Server-authoritative, client syncs via `time_sync` |
-| Observability | Structured JSON to stdout and a rotating file, flushed on crash |
-| Error handling | Every socket event and timer callback behind a boundary |
-| Rate limiting | Token bucket per socket, env-tunable |
-| Touch / mobile | Two-stage tap, 44px targets, safe areas, no iOS focus zoom |
-| CI | Lint, unit tests, build, smoke tests on every push |
-| Persistence | None — in-memory only |
+
+| Area           | State                                                                                                                                                   |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Player count   | 2–12, board scales 10×10 → 21×21 to hold density near 46%                                                                                               |
+| Modes          | Free-for-all, and teams with 2, 3 or 4 fleets                                                                                                           |
+| AI opponents   | Rookie and Veteran bots; hosts add them, quick match backfills with them                                                                                |
+| Matchmaking    | Private rooms with invite codes, quick match queue with 60s timeout                                                                                     |
+| Match clock    | Optional 5/10 minute cap; most hits wins, totalled per side in teams                                                                                    |
+| Team placement | Allies see each other's fleets as they place, with overlaps flagged                                                                                     |
+| Tournaments    | Free-for-all group knockout, 2–32 entrants; every entrant placed and scored                                                                             |
+| Spectating     | Eliminated players spectate, and tournament entrants can watch any live group; no live ship data reaches them                                           |
+| Rematch        | Vote-based, window shortens on majority                                                                                                                 |
+| Disconnection  | 30s reconnect window, phase-aware; rejoin as spectator after elimination. In a tournament a bot takes the fleet instead, and hands it back on reconnect |
+| Timers         | Server-authoritative, client syncs via `time_sync`                                                                                                      |
+| Observability  | Structured JSON to stdout and a rotating file, flushed on crash                                                                                         |
+| Error handling | Every socket event and timer callback behind a boundary                                                                                                 |
+| Rate limiting  | Token bucket per socket, env-tunable                                                                                                                    |
+| Touch / mobile | Two-stage tap, 44px targets, safe areas, no iOS focus zoom                                                                                              |
+| CI             | Lint, unit tests, build, smoke tests on every push                                                                                                      |
+| Persistence    | None — in-memory only                                                                                                                                   |
+
+
+
 
 ## Gaps
 
-| Gap | Note |
-|-----|------|
-| Persistence | A restart loses live matches |
-| Auth / profiles | Anonymous sessions only, so no history or skill rating |
+
+| Gap                 | Note                                                                                                                            |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Persistence         | A restart loses live matches                                                                                                    |
+| Auth / profiles     | Anonymous sessions only, so no history or skill rating                                                                          |
 | Connection flooding | Limiting is per socket, so opening many connections multiplies the budget. Needs per-IP limits and a trustworthy client address |
-| Real-device testing | Verified in component tests and Chrome device emulation, never on hardware. Emulation can't answer whether a ~22px cell at 15×15 is comfortable under a thumb, or whether safe-area insets land correctly on a notched phone |
-| Open spectating | Only eliminated players can watch; no spectate-from-a-link |
-| Drain mode | Deploys kill live matches |
-| CDN | Not configured |
+| Open spectating     | Only eliminated players can watch; no spectate-from-a-link                                                                      |
+| Drain mode          | Deploys kill live matches                                                                                                       |
+| CDN                 | Not configured                                                                                                                  |
+
+
+
 
 ## Planned
 
